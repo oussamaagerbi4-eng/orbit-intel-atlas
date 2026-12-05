@@ -17,6 +17,7 @@ import { t } from '@/lib/i18n';
 import { uid, type MapBookmark } from '@/lib/dataStore';
 import { importFile, retrieveFileBlob } from '@/lib/fileService';
 import { Modal } from '@/components/Modal';
+import { TUNISIA_BOUNDS, controlCorners } from '@/lib/geo';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 
@@ -50,6 +51,7 @@ export function GeoPage() {
   const routeLayerRef = useRef<L.LayerGroup | null>(null);
   const routePointsRef = useRef<Array<[number, number]>>([]);
   const baseLayerRef = useRef<L.TileLayer | null>(null);
+  const zoomControlRef = useRef<L.Control.Zoom | null>(null);
   const imgOverlayRef = useRef<L.ImageOverlay | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const tileErrorsRef = useRef(0);
@@ -172,12 +174,16 @@ export function GeoPage() {
       if (el.clientWidth < 10 || el.clientHeight < 10) return;
 
       map = L.map(el, {
-        center: [33.5138, 36.2765],
-        zoom: 7,
-        zoomControl: true,
+        // added below at the corner that matches the reading direction
+        zoomControl: false,
         // avoid double zoom on touch devices
         touchZoom: true,
       });
+      // Open on Tunisia, fitted to whatever shape the map has (phone or desktop).
+      map.fitBounds(TUNISIA_BOUNDS, { animate: false });
+      const corners = controlCorners(document.documentElement.dir === 'rtl' ? 'rtl' : 'ltr');
+      zoomControlRef.current = L.control.zoom({ position: corners.zoom }).addTo(map);
+      map.attributionControl.setPosition(corners.attribution);
       mapRef.current = map;
       markerLayerRef.current = L.layerGroup().addTo(map);
       routeLayerRef.current = L.layerGroup().addTo(map);
@@ -231,10 +237,20 @@ export function GeoPage() {
       markerLayerRef.current = null;
       routeLayerRef.current = null;
       baseLayerRef.current = null;
+      zoomControlRef.current = null;
       imgOverlayRef.current = null;
       setTileState('idle');
     };
   }, [setBaseLayerInternal]);
+
+  // Keep Leaflet's own controls on the correct side when the language changes.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const corners = controlCorners(lang === 'ar' ? 'rtl' : 'ltr');
+    zoomControlRef.current?.setPosition(corners.zoom);
+    map.attributionControl.setPosition(corners.attribution);
+  }, [lang]);
 
   // render markers from bookmarks + notes
   useEffect(() => {
@@ -355,56 +371,62 @@ export function GeoPage() {
         {/* Map */}
         <div className="glass rounded-2xl overflow-hidden relative min-h-[420px] lg:min-h-[560px]">
           <div ref={containerRef} className="absolute inset-0" />
-          {/* Tile loading / error overlays */}
-          {tileState === 'loading' && !activeCustom && (
-            <div className="absolute top-3 start-3 z-[500] flex items-center gap-2 px-3 py-2 rounded-xl glass text-[11px] font-medium text-surface-500 dark:text-surface-400 pointer-events-none">
-              <Loader2 size={13} className="animate-spin text-accent-500" />
-              {t(lang, 'mapLoading')}
+          {/* Top row: Leaflet's zoom buttons occupy the start corner (space reserved by ps-11),
+              then status messages, then the layer switcher at the end. One row, so nothing overlaps. */}
+          <div data-testid="map-top-controls" className="absolute top-3 inset-x-3 z-[500] flex items-start gap-2 ps-11 pointer-events-none">
+            <div data-testid="map-status" className="flex-1 min-w-0 flex flex-col items-start gap-1.5">
+              {tileState === 'loading' && !activeCustom && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl glass text-[11px] font-medium text-surface-500 dark:text-surface-400 max-w-full">
+                  <Loader2 size={13} className="animate-spin text-accent-500" />
+                  {t(lang, 'mapLoading')}
+                </div>
+              )}
+              {tileState === 'error' && !activeCustom && (
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 rounded-xl glass text-[11px] font-medium text-amber-600 dark:text-amber-400 pointer-events-auto max-w-full">
+                  <AlertCircle size={14} className="shrink-0" />
+                  <span className="flex-1 min-w-24">{online ? t(lang, 'mapTilesError') : t(lang, 'mapOfflineNotice')}</span>
+                  <button
+                    onClick={retryTiles}
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-500/10 text-accent-500 hover:bg-accent-500/20 transition-colors shrink-0"
+                  >
+                    <RotateCw size={12} />
+                    {t(lang, 'retry')}
+                  </button>
+                </div>
+              )}
+              {!online && tileState !== 'error' && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl glass text-[11px] font-medium text-surface-500 dark:text-surface-400 max-w-full">
+                  <WifiOff size={13} className="text-amber-500" />
+                  {t(lang, 'offline')}
+                </div>
+              )}
             </div>
-          )}
-          {tileState === 'error' && !activeCustom && (
-            <div className="absolute inset-x-3 top-3 z-[500] flex items-center gap-2 px-3 py-2.5 rounded-xl glass text-[11px] font-medium text-amber-600 dark:text-amber-400">
-              <AlertCircle size={14} className="shrink-0" />
-              <span className="flex-1">{online ? t(lang, 'mapTilesError') : t(lang, 'mapOfflineNotice')}</span>
+            {/* layer switcher */}
+            <div data-testid="map-layers" className="shrink-0 flex flex-col gap-1.5 pointer-events-auto">
+              {(['standard', 'terrain', 'aerial'] as LayerMode[]).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setBaseLayer(m)}
+                  className={`min-h-8 px-3 py-1.5 rounded-lg text-[11px] font-medium text-start whitespace-nowrap glass transition-colors ${
+                    layer === m && !activeCustom ? 'text-accent-500 border-accent-500/40' : ''
+                  }`}
+                >
+                  <Layers size={12} className="inline-block me-1" />
+                  {t(lang, m === 'standard' ? 'standard' : m === 'terrain' ? 'terrain' : 'aerial')}
+                </button>
+              ))}
               <button
-                onClick={retryTiles}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-500/10 text-accent-500 hover:bg-accent-500/20 transition-colors shrink-0"
+                onClick={() => setMapImportOpen(true)}
+                className="min-h-8 px-3 py-1.5 rounded-lg text-[11px] font-medium text-start whitespace-nowrap glass hover:text-accent-500 transition-colors"
               >
-                <RotateCw size={12} />
-                {t(lang, 'retry')}
+                <Upload size={12} className="inline-block me-1" />
+                {t(lang, 'importMap')}
               </button>
             </div>
-          )}
-          {!online && tileState !== 'error' && (
-            <div className="absolute top-3 start-3 z-[500] flex items-center gap-2 px-3 py-2 rounded-xl glass text-[11px] font-medium text-surface-500 dark:text-surface-400 pointer-events-none">
-              <WifiOff size={13} className="text-amber-500" />
-              {t(lang, 'offline')}
-            </div>
-          )}
-          {/* layer switcher */}
-          <div className="absolute top-3 end-3 z-[500] flex flex-col gap-1.5">
-            {(['standard', 'terrain', 'aerial'] as LayerMode[]).map((m) => (
-              <button
-                key={m}
-                onClick={() => setBaseLayer(m)}
-                className={`px-3 py-1.5 rounded-lg text-[11px] font-medium glass transition-colors ${
-                  layer === m && !activeCustom ? 'text-accent-500 border-accent-500/40' : ''
-                }`}
-              >
-                <Layers size={12} className="inline-block me-1" />
-                {t(lang, m === 'standard' ? 'standard' : m === 'terrain' ? 'terrain' : 'aerial')}
-              </button>
-            ))}
-            <button
-              onClick={() => setMapImportOpen(true)}
-              className="px-3 py-1.5 rounded-lg text-[11px] font-medium glass hover:text-accent-500 transition-colors"
-            >
-              <Upload size={12} className="inline-block me-1" />
-              {t(lang, 'importMap')}
-            </button>
           </div>
           {/* route controls */}
-          <div className="absolute bottom-3 start-3 z-[500] flex gap-2">
+          {/* Sits above the attribution line so the two never collide on narrow maps. */}
+          <div data-testid="map-route-controls" className="absolute bottom-8 start-3 end-3 z-[500] flex flex-wrap gap-2 pointer-events-none [&>button]:pointer-events-auto">
             <button
               onClick={() => {
                 setRouteMode(!routeMode);
