@@ -1,0 +1,15 @@
+[
+  {"capability": "code", "source": "Bolt ZIP (Vite + React 18 SPA)", "outcome": "migrate", "status": "verified", "next_action": "none"},
+  {"capability": "pages (dashboard, workspace, presentations, reports, projects, geo, settings)", "source": "src/pages + App.tsx page switcher", "outcome": "migrate to routes", "status": "verified", "next_action": "none"},
+  {"capability": "schema", "source": "none (no backend; @supabase/supabase-js listed but never imported)", "outcome": "not applicable", "status": "verified", "next_action": "none"},
+  {"capability": "records", "source": "browser IndexedDB on the user's devices", "outcome": "stays on device; move with Settings backup/restore", "status": "pending-user", "next_action": "User exports a backup from the old Bolt app (Settings) and restores it in the new app"},
+  {"capability": "auth identities", "source": "none", "outcome": "not applicable", "status": "verified", "next_action": "none"},
+  {"capability": "authorization", "source": "none", "outcome": "not applicable", "status": "verified", "next_action": "none"},
+  {"capability": "uploaded file bytes", "source": "IndexedDB blobs (fileStore)", "outcome": "migrate code as-is", "status": "verified", "next_action": "Import + reload persistence checked in browser; backup/restore round trip not yet exercised"},
+  {"capability": "external providers", "source": "OpenStreetMap, OpenTopoMap, Esri tiles; Nominatim search; Google Fonts", "outcome": "preserve", "status": "verified", "next_action": "OSM tiles verified loading; terrain/aerial layers and search not exercised"},
+  {"capability": "public endpoints / callbacks / webhooks / schedules", "source": "none", "outcome": "not applicable", "status": "verified", "next_action": "none"},
+  {"capability": "secrets", "source": "none", "outcome": "not applicable", "status": "verified", "next_action": "none"},
+  {"capability": "offline app shell (PWA)", "source": "hand-written public/sw.js + manifest", "outcome": "replace with vite-plugin-pwa generateSW, guarded registration", "status": "built-unverified", "next_action": "Works only on the published site; verify offline open after publishing"},
+  {"capability": "cutover", "source": "tiu-office-managemen-ck53.bolt.host", "outcome": "user decision", "status": "pending-user", "next_action": "Publish here, restore backup, then retire the Bolt site"},
+  {"capability": "verification", "source": "-", "outcome": "-", "status": "partial", "next_action": "Checked: all 7 pages, file import persistence, map tiles, AR RTL / FR LTR, dark/light, phone menu. Not checked: pptx preview, backup/restore, projects CRUD, offline on published site"}
+]

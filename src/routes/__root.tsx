@@ -12,6 +12,10 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { AppProvider, useApp } from "@/context/AppContext";
+import { Shell } from "@/components/Shell";
+import { t } from "@/lib/i18n";
+import { registerOfflineSupport } from "@/lib/register-sw";
 
 function NotFoundComponent() {
   return (
@@ -81,21 +85,28 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Lovable Generated Project" },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Lovable Generated Project" },
+      { name: "theme-color", content: "#0f172a" },
+      { title: "TIU — وحدة الاستعلامات التكتيكية" },
+      { name: "description", content: "TIU — Tactical Intelligence Unit Office Management" },
+      { property: "og:title", content: "TIU — وحدة الاستعلامات التكتيكية" },
+      { property: "og:description", content: "TIU — Tactical Intelligence Unit Office Management" },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
+      { name: "twitter:card", content: "summary" },
     ],
     links: [
       {
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+      { rel: "apple-touch-icon", href: "/icon.svg" },
+      { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap",
+      },
     ],
   }),
   shellComponent: RootShell,
@@ -106,7 +117,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function RootShell({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="ar" dir="rtl" className="dark" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
@@ -121,10 +132,56 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
 
+  useEffect(() => {
+    void registerOfflineSupport();
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+      <AppProvider>
+        <AppFrame />
+      </AppProvider>
     </QueryClientProvider>
+  );
+}
+
+function AppFrame() {
+  const { ready, data, toast } = useApp();
+
+  // Saved data lives in the browser, so the server and first paint show the loading screen.
+  if (!ready) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-surface-50 dark:bg-surface-950">
+        <div className="w-12 h-12 rounded-2xl bg-surface-900 dark:bg-accent-500/10 border border-accent-500/30 flex items-center justify-center animate-pulse">
+          <svg
+            viewBox="0 0 24 24"
+            className="w-6 h-6 text-accent-400"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <circle cx="12" cy="12" r="8" />
+            <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+          </svg>
+        </div>
+        <p className="text-sm text-surface-400">{t(data.language, "loadingApp")}</p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <Shell>
+        {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+        <Outlet />
+      </Shell>
+      {toast && (
+        <div className="fixed bottom-6 inset-x-0 z-[60] flex justify-center px-4 pointer-events-none">
+          <div className="glass rounded-xl px-5 py-3 text-sm font-medium shadow-lg animate-fade-up max-w-sm text-center">
+            {toast}
+          </div>
+        </div>
+      )}
+    </>
   );
 }

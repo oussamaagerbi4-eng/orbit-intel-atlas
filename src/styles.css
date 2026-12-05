@@ -29,6 +29,51 @@
  * 2. Register it in @theme inline as --color-<name>: var(--<name>)
  */
 
+@theme {
+  --font-sans: "Inter", system-ui, sans-serif;
+  --font-arabic: "Cairo", "Tajawal", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  --color-surface-50: oklch(0.984 0.003 247.858);
+  --color-surface-100: oklch(0.968 0.007 247.896);
+  --color-surface-200: oklch(0.929 0.013 255.508);
+  --color-surface-300: oklch(0.869 0.022 252.894);
+  --color-surface-400: oklch(0.704 0.04 256.788);
+  --color-surface-500: oklch(0.554 0.046 257.417);
+  --color-surface-600: oklch(0.446 0.043 257.281);
+  --color-surface-700: oklch(0.372 0.044 257.287);
+  --color-surface-800: oklch(0.279 0.041 260.031);
+  --color-surface-900: oklch(0.208 0.042 265.755);
+  --color-surface-950: oklch(0.129 0.042 264.695);
+
+  --color-accent-50: oklch(0.984 0.019 200.873);
+  --color-accent-100: oklch(0.956 0.045 203.388);
+  --color-accent-200: oklch(0.917 0.08 205.041);
+  --color-accent-300: oklch(0.865 0.127 207.078);
+  --color-accent-400: oklch(0.789 0.154 211.53);
+  --color-accent-500: oklch(0.715 0.143 215.221);
+  --color-accent-600: oklch(0.609 0.126 221.723);
+  --color-accent-700: oklch(0.52 0.105 223.128);
+  --color-accent-800: oklch(0.45 0.085 224.283);
+  --color-accent-900: oklch(0.398 0.07 227.392);
+
+  --shadow-glass: 0 8px 32px 0 oklch(0.129 0.042 264.695 / 8%);
+  --shadow-glass-dark: 0 8px 32px 0 oklch(0 0 0 / 35%);
+
+  --animate-fade-up: fade-up 0.3s ease-out both;
+
+  @keyframes fade-up {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
@@ -74,8 +119,8 @@
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.129 0.042 264.695);
+  --background: oklch(0.984 0.003 247.858);
+  --foreground: oklch(0.208 0.042 265.755);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.129 0.042 264.695);
   --popover: oklch(1 0 0);
@@ -111,7 +156,7 @@
 .dark {
   color-scheme: dark;
   --background: oklch(0.129 0.042 264.695);
-  --foreground: oklch(0.984 0.003 247.858);
+  --foreground: oklch(0.968 0.007 247.896);
   --card: oklch(0.208 0.042 265.755);
   --card-foreground: oklch(0.984 0.003 247.858);
   --popover: oklch(0.208 0.042 265.755);
@@ -126,7 +171,7 @@
   --accent-foreground: oklch(0.984 0.003 247.858);
   --destructive: oklch(0.704 0.191 22.216);
   --destructive-foreground: oklch(0.984 0.003 247.858);
-  --border: oklch(1 0 0 / 10%);
+  --border: oklch(0.279 0.041 260.031);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.551 0.027 264.364);
   --chart-1: oklch(0.488 0.243 264.376);
@@ -149,8 +194,84 @@
     border-color: var(--color-border);
   }
 
+  html {
+    font-family: var(--font-sans);
+  }
+
+  html[dir="rtl"] body {
+    font-family: var(--font-arabic);
+  }
+
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* The app was designed with pointer cursors on every enabled button. */
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@utility glass {
+  background-color: color-mix(in oklab, white 70%, transparent);
+  backdrop-filter: blur(24px);
+  border: 1px solid color-mix(in oklab, var(--color-surface-200) 60%, transparent);
+  box-shadow: var(--shadow-glass);
+
+  &:is(.dark *) {
+    background-color: color-mix(in oklab, var(--color-surface-900) 60%, transparent);
+    border-color: color-mix(in oklab, var(--color-surface-800) 60%, transparent);
+    box-shadow: var(--shadow-glass-dark);
+  }
+}
+
+@utility scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-surface-300) transparent;
+
+  &:is(.dark *) {
+    scrollbar-color: var(--color-surface-700) transparent;
+  }
+}
+
+.leaflet-container {
+  background-color: var(--color-surface-100);
+  font-family: inherit;
+}
+
+.dark .leaflet-container {
+  background-color: var(--color-surface-900);
+}
+
+.leaflet-tile {
+  filter: none;
+}
+
+html.dark .leaflet-tile {
+  filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.6);
+}
+
+.dark .leaflet-bar,
+.dark .leaflet-bar a,
+.dark .leaflet-control-attribution {
+  background-color: var(--color-surface-900) !important;
+  color: var(--color-surface-300) !important;
+}
+
+.leaflet-control-attribution {
+  font-size: 9px;
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.6;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
   }
 }

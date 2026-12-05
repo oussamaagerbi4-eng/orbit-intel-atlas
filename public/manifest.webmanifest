@@ -1,0 +1,19 @@
+{
+  "name": "TIU — Tactical Intelligence Unit",
+  "short_name": "TIU",
+  "description": "Premium intelligence and office management workspace",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#0f172a",
+  "lang": "ar",
+  "dir": "auto",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
