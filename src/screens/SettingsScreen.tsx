@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { t } from '@/lib/i18n';
-import { exportBackup, importBackup, downloadBlob } from '@/lib/backup';
+import { exportBackup, importBackup, downloadBlob, BackupIntegrityError } from '@/lib/backup';
 import { estimateStorageUsage } from '@/lib/fileStore';
 import { formatBytes, findDuplicates, deleteStoredFile } from '@/lib/fileService';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -51,8 +51,12 @@ export function SettingsPage() {
       const json = await file.text();
       await importBackup(json);
       window.location.reload();
-    } catch {
-      showToast(t(lang, 'backupImportFail'));
+    } catch (err) {
+      showToast(
+        err instanceof BackupIntegrityError
+          ? `${t(lang, 'backupDamaged')} ${err.fileName}`
+          : t(lang, 'backupImportFail'),
+      );
       setBusy(false);
     }
   }

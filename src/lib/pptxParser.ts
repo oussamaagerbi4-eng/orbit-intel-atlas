@@ -49,8 +49,7 @@ export async function parsePptx(fileId: string): Promise<ParsedSlides> {
       const imageRels = rels
         .filter((r) => (r.getAttribute('Target') || '').includes('media/'))
         .map((r) => {
-          const target = r.getAttribute('Target') || '';
-          const clean = target.replace('../media/', 'ppt/media/').replace('media/', 'ppt/media/');
+          const clean = resolveSlideTarget(r.getAttribute('Target') || '');
           return clean;
         });
       const imgPath = imageRels[0];
@@ -89,4 +88,15 @@ export async function isLegacyPpt(fileId: string): Promise<boolean> {
   if (!blob) return false;
   const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
   return head[0] === 0xd0 && head[1] === 0xcf;
+}
+
+/** Turns a slide's link to a picture (e.g. "../media/image1.png") into its path inside the file. */
+export function resolveSlideTarget(target: string): string {
+  if (target.startsWith('/')) return target.slice(1);
+  const parts = 'ppt/slides'.split('/');
+  for (const seg of target.split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg !== '.' && seg !== '') parts.push(seg);
+  }
+  return parts.join('/');
 }

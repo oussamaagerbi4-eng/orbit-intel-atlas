@@ -3,7 +3,7 @@ import { Modal } from './Modal';
 import { Download, AlertCircle } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { t } from '@/lib/i18n';
-import { retrieveFileBlob, downloadStoredFile, type StoredFile } from '@/lib/fileService';
+import { retrieveFileBlob, downloadStoredFile, mimeFor, type StoredFile } from '@/lib/fileService';
 
 export function PreviewModal({ file, onClose }: { file: StoredFile | null; onClose: () => void }) {
   const { data } = useApp();
@@ -19,11 +19,14 @@ export function PreviewModal({ file, onClose }: { file: StoredFile | null; onClo
     if (!file) return;
     let objectUrl: string | null = null;
     (async () => {
-      const blob = await retrieveFileBlob(file.id);
-      if (!blob) {
+      const stored = await retrieveFileBlob(file.id);
+      if (!stored) {
         setFailed(true);
         return;
       }
+      // Files restored by older backups lost their type; recover it from the file's name.
+      const known = stored.type && stored.type !== 'application/octet-stream';
+      const blob = known ? stored : new Blob([stored], { type: mimeFor(file.name) });
       const ext = file.name.split('.').pop()?.toLowerCase() || '';
       if (blob.type === 'application/pdf' || ext === 'pdf') {
         objectUrl = URL.createObjectURL(blob);
