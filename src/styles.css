@@ -275,3 +275,283 @@ html.dark .leaflet-tile {
     opacity: 0;
   }
 }
+
+/* ==========================================================================
+   Startup intro — cinematic launch sequence (radar, Earth, logo, titles).
+   Colors are theme-aware: the .dark class on <html> selects the palette.
+   ========================================================================== */
+.tiu-intro {
+  --tiu-bg: #000000;
+  --tiu-ink: #e8f7ff;
+  --tiu-dim: #7fb6cc;
+  --tiu-sea-a: #0b2a3d;
+  --tiu-sea-b: #071a28;
+  --tiu-sea-c: #01060c;
+  --tiu-land: #22d3ee;
+  --tiu-line: #22d3ee;
+  --tiu-rim: #22d3ee;
+  --tiu-vig: #000000;
+  --tiu-plate: #0f172a;
+  --tiu-grid: rgba(34, 211, 238, 0.15);
+  --tiu-sweep: rgba(34, 211, 238, 0.30);
+  --tiu-beam: rgba(34, 211, 238, 0.22);
+  --tiu-glow: rgba(34, 211, 238, 0.55);
+
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--tiu-bg);
+  color: var(--tiu-ink);
+  animation: tiu-intro-out 0.45s ease-in 3.15s forwards;
+}
+
+html:not(.dark) .tiu-intro {
+  --tiu-bg: #f2f6fb;
+  --tiu-ink: #0a1220;
+  --tiu-dim: #45657d;
+  --tiu-sea-a: #dcecf8;
+  --tiu-sea-b: #bcd6ea;
+  --tiu-sea-c: #8fb2cd;
+  --tiu-land: #0e7490;
+  --tiu-line: #0891b2;
+  --tiu-rim: #0e7490;
+  --tiu-vig: #4a6a85;
+  --tiu-plate: #e2eaf3;
+  --tiu-grid: rgba(8, 145, 178, 0.16);
+  --tiu-sweep: rgba(8, 145, 178, 0.22);
+  --tiu-beam: rgba(8, 145, 178, 0.16);
+  --tiu-glow: rgba(8, 145, 178, 0.35);
+}
+
+.tiu-radar {
+  position: absolute;
+  width: min(128vmin, 820px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  opacity: 0;
+  background: repeating-radial-gradient(
+    circle at 50% 50%,
+    transparent 0 44px,
+    var(--tiu-grid) 44px 45px
+  );
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0 58%, transparent 74%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 0 58%, transparent 74%);
+  animation: tiu-fade 0.8s ease-out 0.1s forwards;
+}
+
+.tiu-radar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, var(--tiu-sweep), transparent 30%);
+  animation: tiu-spin 4s linear infinite;
+}
+
+.tiu-globe {
+  position: absolute;
+  width: min(74vmin, 470px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  opacity: 0;
+  transform: scale(0.86);
+  animation: tiu-globe-in 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) 0.45s forwards;
+}
+
+.tiu-globe-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.tiu-land {
+  animation: tiu-land-drift 22s linear infinite;
+  will-change: transform;
+}
+
+.tiu-beam {
+  position: absolute;
+  left: -12%;
+  right: -12%;
+  top: 0;
+  height: 24%;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--tiu-beam) 42%,
+    rgba(255, 255, 255, 0.30) 50%,
+    var(--tiu-beam) 58%,
+    transparent
+  );
+  transform: translateY(-130%);
+  mix-blend-mode: screen;
+  animation: tiu-scan 0.95s ease-in-out 1.25s forwards;
+}
+
+html:not(.dark) .tiu-beam {
+  mix-blend-mode: multiply;
+}
+
+.tiu-center {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 0 1rem;
+}
+
+.tiu-mark {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  opacity: 0;
+  animation: tiu-pop 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) 1.75s forwards;
+}
+
+.tiu-mark > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 0 16px var(--tiu-glow));
+}
+
+.tiu-mark-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: 22%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.tiu-mark-sheen::after {
+  content: "";
+  position: absolute;
+  top: -70%;
+  bottom: -70%;
+  left: -70%;
+  width: 55%;
+  background: linear-gradient(100deg, transparent, rgba(215, 246, 255, 0.85), transparent);
+  transform: translateX(-120%) rotate(12deg);
+  animation: tiu-sheen 1s ease-in-out 2s forwards;
+}
+
+.tiu-title {
+  margin-top: 1.15rem;
+  font-size: clamp(2.4rem, 9vmin, 4.25rem);
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.22em;
+  opacity: 0;
+  animation: tiu-rise 0.55s ease-out 2.15s forwards;
+}
+
+.tiu-sub {
+  margin-top: 0.7rem;
+  font-size: clamp(0.62rem, 1.9vmin, 0.86rem);
+  font-weight: 600;
+  letter-spacing: 0.42em;
+  color: var(--tiu-dim);
+  opacity: 0;
+  animation: tiu-rise 0.55s ease-out 2.45s forwards;
+}
+
+.tiu-sub-ar {
+  margin-top: 0.65rem;
+  font-size: clamp(0.8rem, 2.5vmin, 1.05rem);
+  font-weight: 700;
+  letter-spacing: normal;
+  color: var(--tiu-ink);
+  opacity: 0;
+  animation: tiu-rise 0.55s ease-out 2.7s forwards;
+}
+
+.tiu-skip {
+  position: absolute;
+  inset-block-end: max(18px, env(safe-area-inset-bottom));
+  inset-inline-end: 18px;
+  padding: 0.5rem 1rem;
+  border-radius: 9999px;
+  border: 1px solid var(--tiu-grid);
+  background: transparent;
+  color: var(--tiu-dim);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  opacity: 0;
+  animation: tiu-fade 0.4s ease-out 0.9s forwards;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.tiu-skip:hover {
+  color: var(--tiu-rim);
+  border-color: var(--tiu-rim);
+}
+
+.tiu-intro[data-leaving="1"] {
+  animation: tiu-intro-out 0.28s ease-in forwards;
+}
+
+@keyframes tiu-fade {
+  to { opacity: 1; }
+}
+
+@keyframes tiu-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes tiu-globe-in {
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes tiu-land-drift {
+  from { transform: translateX(0); }
+  to { transform: translateX(-360px); }
+}
+
+@keyframes tiu-scan {
+  from { transform: translateY(-130%); }
+  to { transform: translateY(420%); }
+}
+
+@keyframes tiu-pop {
+  from { opacity: 0; transform: scale(0.7); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes tiu-sheen {
+  to { transform: translateX(320%) rotate(12deg); }
+}
+
+@keyframes tiu-rise {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes tiu-intro-out {
+  to { opacity: 0; visibility: hidden; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tiu-intro,
+  .tiu-radar,
+  .tiu-radar::after,
+  .tiu-globe,
+  .tiu-land,
+  .tiu-beam,
+  .tiu-mark,
+  .tiu-mark-sheen::after,
+  .tiu-title,
+  .tiu-sub,
+  .tiu-sub-ar,
+  .tiu-skip {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

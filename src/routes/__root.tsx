@@ -8,7 +8,7 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -16,6 +16,8 @@ import { AppProvider, useApp } from "@/context/AppContext";
 import { Shell } from "@/components/Shell";
 import { t } from "@/lib/i18n";
 import { registerOfflineSupport } from "@/lib/register-sw";
+import { StartupIntro } from "@/components/StartupIntro";
+import { shouldShowIntro } from "@/lib/intro";
 
 function NotFoundComponent() {
   return (
@@ -147,30 +149,44 @@ function RootComponent() {
 
 function AppFrame() {
   const { ready, data, toast } = useApp();
+  const [intro, setIntro] = useState(false);
+
+  // The intro plays once per launch of the tab; page-to-page navigation never replays it.
+  useEffect(() => {
+    setIntro(shouldShowIntro());
+  }, []);
+
+  const introLayer = intro ? (
+    <StartupIntro lang={data.language} onDone={() => setIntro(false)} />
+  ) : null;
 
   // Saved data lives in the browser, so the server and first paint show the loading screen.
   if (!ready) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-surface-50 dark:bg-surface-950">
-        <div className="w-12 h-12 rounded-2xl bg-surface-900 dark:bg-accent-500/10 border border-accent-500/30 flex items-center justify-center animate-pulse">
-          <svg
-            viewBox="0 0 24 24"
-            className="w-6 h-6 text-accent-400"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-          >
-            <circle cx="12" cy="12" r="8" />
-            <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
-          </svg>
+      <>
+        {introLayer}
+        <div className="min-h-screen flex flex-col items-center justify-center gap-4 bg-surface-50 dark:bg-surface-950">
+          <div className="w-12 h-12 rounded-2xl bg-surface-900 dark:bg-accent-500/10 border border-accent-500/30 flex items-center justify-center animate-pulse">
+            <svg
+              viewBox="0 0 24 24"
+              className="w-6 h-6 text-accent-400"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
+              <circle cx="12" cy="12" r="8" />
+              <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+            </svg>
+          </div>
+          <p className="text-sm text-surface-400">{t(data.language, "loadingApp")}</p>
         </div>
-        <p className="text-sm text-surface-400">{t(data.language, "loadingApp")}</p>
-      </div>
+      </>
     );
   }
 
   return (
     <>
+      {introLayer}
       <Shell>
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
         <Outlet />
