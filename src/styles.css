@@ -305,7 +305,7 @@ html.dark .leaflet-tile {
   overflow: hidden;
   background: var(--tiu-bg);
   color: var(--tiu-ink);
-  animation: tiu-intro-out 0.45s ease-in 3.15s forwards;
+  animation: tiu-intro-out 0.45s ease-in 5.15s forwards;
 }
 
 html:not(.dark) .tiu-intro {
@@ -339,7 +339,7 @@ html:not(.dark) .tiu-intro {
   );
   -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0 58%, transparent 74%);
   mask-image: radial-gradient(circle at 50% 50%, #000 0 58%, transparent 74%);
-  animation: tiu-fade 0.8s ease-out 0.1s forwards;
+  animation: tiu-fade 0.9s ease-out 0.15s forwards;
 }
 
 .tiu-radar::after {
@@ -359,7 +359,7 @@ html:not(.dark) .tiu-intro {
   overflow: hidden;
   opacity: 0;
   transform: scale(0.86);
-  animation: tiu-globe-in 0.9s cubic-bezier(0.2, 0.7, 0.3, 1) 0.45s forwards;
+  animation: tiu-globe-in 1.1s cubic-bezier(0.2, 0.7, 0.3, 1) 0.6s forwards;
 }
 
 .tiu-globe-svg {
@@ -389,7 +389,7 @@ html:not(.dark) .tiu-intro {
   );
   transform: translateY(-130%);
   mix-blend-mode: screen;
-  animation: tiu-scan 0.95s ease-in-out 1.25s forwards;
+  animation: tiu-scan 1.25s ease-in-out 1.65s forwards;
 }
 
 html:not(.dark) .tiu-beam {
@@ -410,7 +410,7 @@ html:not(.dark) .tiu-beam {
   width: 76px;
   height: 76px;
   opacity: 0;
-  animation: tiu-pop 0.6s cubic-bezier(0.2, 0.8, 0.3, 1) 1.75s forwards;
+  animation: tiu-pop 0.7s cubic-bezier(0.2, 0.8, 0.3, 1) 2.45s forwards;
 }
 
 .tiu-mark > svg {
@@ -437,7 +437,7 @@ html:not(.dark) .tiu-beam {
   width: 55%;
   background: linear-gradient(100deg, transparent, rgba(215, 246, 255, 0.85), transparent);
   transform: translateX(-120%) rotate(12deg);
-  animation: tiu-sheen 1s ease-in-out 2s forwards;
+  animation: tiu-sheen 1.15s ease-in-out 2.85s forwards;
 }
 
 .tiu-title {
@@ -447,7 +447,7 @@ html:not(.dark) .tiu-beam {
   line-height: 1;
   letter-spacing: 0.22em;
   opacity: 0;
-  animation: tiu-rise 0.55s ease-out 2.15s forwards;
+  animation: tiu-rise 0.6s ease-out 3.05s forwards;
 }
 
 .tiu-sub {
@@ -457,7 +457,7 @@ html:not(.dark) .tiu-beam {
   letter-spacing: 0.42em;
   color: var(--tiu-dim);
   opacity: 0;
-  animation: tiu-rise 0.55s ease-out 2.45s forwards;
+  animation: tiu-rise 0.6s ease-out 3.45s forwards;
 }
 
 .tiu-sub-ar {
@@ -467,7 +467,7 @@ html:not(.dark) .tiu-beam {
   letter-spacing: normal;
   color: var(--tiu-ink);
   opacity: 0;
-  animation: tiu-rise 0.55s ease-out 2.7s forwards;
+  animation: tiu-rise 0.6s ease-out 3.8s forwards;
 }
 
 .tiu-skip {

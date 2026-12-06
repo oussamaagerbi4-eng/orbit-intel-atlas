@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { GLOBE_LAND_PATH } from '@/lib/globePaths';
-import { prefersReducedMotion } from '@/lib/intro';
+import { INTRO_DURATION_MS, prefersReducedMotion } from '@/lib/intro';
 import { t, type Lang } from '@/lib/i18n';
 
 // Sequence: black -> radar -> Earth -> scan beam -> logo -> titles -> fade into the app.
-const INTRO_MS = 3600;
 const REDUCED_MS = 900;
 const OUT_MS = 450;
 const SKIP_OUT_MS = 280;
@@ -28,7 +27,7 @@ export function StartupIntro({ lang, onDone }: Props) {
   };
 
   useEffect(() => {
-    const total = prefersReducedMotion() ? REDUCED_MS : INTRO_MS;
+    const total = prefersReducedMotion() ? REDUCED_MS : INTRO_DURATION_MS;
     const id = window.setTimeout(() => beginExit(OUT_MS), Math.max(0, total - OUT_MS));
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') beginExit(SKIP_OUT_MS);

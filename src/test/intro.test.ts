@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { shouldShowIntro, resetIntroForTests } from '@/lib/intro';
+import { INTRO_DURATION_MS, shouldShowIntro, resetIntroForTests } from '@/lib/intro';
 
 describe('startup intro gating', () => {
   beforeEach(() => {
@@ -16,5 +16,9 @@ describe('startup intro gating', () => {
     expect(shouldShowIntro()).toBe(true);
     resetIntroForTests();
     expect(shouldShowIntro()).toBe(true);
+  });
+
+  it('runs for 5.6 seconds (2 seconds longer than the initial 3.6s sequence)', () => {
+    expect(INTRO_DURATION_MS).toBe(5600);
   });
 });
