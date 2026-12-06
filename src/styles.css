@@ -206,6 +206,24 @@
     background-color: var(--color-background);
     color: var(--color-foreground);
     -webkit-font-smoothing: antialiased;
+    /* Prevent accidental Android long-press text selection on UI chrome */
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  /* Preserve text selection & copy in editable fields, documents, notes, and coordinates */
+  input,
+  textarea,
+  [contenteditable="true"],
+  [contenteditable=""],
+  pre,
+  code,
+  .selectable-text,
+  .selectable-text * {
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-touch-callout: default;
   }
 
   /* The app was designed with pointer cursors on every enabled button. */
@@ -250,8 +268,9 @@
   filter: none;
 }
 
-html.dark .leaflet-tile {
-  filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.6);
+/* Map appearance is independent from the global app Dark/Light theme. */
+.leaflet-container {
+  touch-action: none;
 }
 
 .dark .leaflet-bar,

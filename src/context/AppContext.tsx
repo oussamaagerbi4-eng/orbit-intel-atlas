@@ -7,7 +7,7 @@ import React, {
   useState,
   type ReactNode,
 } from 'react';
-import { loadAppData, saveAppData, uid, type AppData, type ActivityEntry } from '@/lib/dataStore';
+import { DEFAULT_GEO_SETTINGS, loadAppData, saveAppData, uid, type AppData, type ActivityEntry } from '@/lib/dataStore';
 import { listStoredFiles, saveStoredFiles, type StoredFile } from '@/lib/fileService';
 
 interface AppContextValue {
@@ -116,6 +116,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
         activity: [],
         projects: [],
         bookmarks: [],
+        routes: [],
+        polygons: [],
+        customMaps: [],
+        geoSettings: DEFAULT_GEO_SETTINGS,
         language: 'ar',
         theme: 'dark',
       },

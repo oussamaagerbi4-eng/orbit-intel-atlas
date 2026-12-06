@@ -49,6 +49,19 @@ export interface Project {
   updatedAt: number;
 }
 
+export type GeoCategory =
+  | 'hq'
+  | 'observation'
+  | 'checkpoint'
+  | 'target'
+  | 'logistics'
+  | 'hazard'
+  | 'general';
+
+export type MarkerIconId = 'crosshair' | 'shield' | 'eye' | 'flag' | 'radio' | 'alert' | 'pin';
+export type RouteLineStyle = 'solid' | 'dashed' | 'dotted';
+export type MapBaseLayer = 'standard' | 'aerial' | 'terrain';
+
 export interface MapBookmark {
   id: string;
   name: string;
@@ -57,6 +70,55 @@ export interface MapBookmark {
   zoom: number;
   note: string;
   createdAt: number;
+  /** Optional tactical metadata added in the Geo upgrade; older bookmarks stay valid. */
+  category?: GeoCategory;
+  icon?: MarkerIconId;
+  color?: string;
+  updatedAt?: number;
+}
+
+export interface GeoRoute {
+  id: string;
+  name: string;
+  description: string;
+  category: GeoCategory;
+  color: string;
+  style: RouteLineStyle;
+  points: Array<[number, number]>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface GeoPolygon {
+  id: string;
+  name: string;
+  description: string;
+  category: GeoCategory;
+  color: string;
+  points: Array<[number, number]>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CustomMapRecord {
+  id: string;
+  fileId: string;
+  name: string;
+  bounds: [[number, number], [number, number]];
+  createdAt: number;
+}
+
+export interface GeoLayerVisibility {
+  markers: boolean;
+  routes: boolean;
+  polygons: boolean;
+  tunisiaOverlay: boolean;
+  customMaps: boolean;
+}
+
+export interface GeoSettings {
+  baseLayer: MapBaseLayer;
+  visibility: GeoLayerVisibility;
 }
 
 export interface AppData {
@@ -64,24 +126,56 @@ export interface AppData {
   activity: ActivityEntry[];
   projects: Project[];
   bookmarks: MapBookmark[];
+  routes: GeoRoute[];
+  polygons: GeoPolygon[];
+  customMaps: CustomMapRecord[];
+  geoSettings: GeoSettings;
   language: 'ar' | 'fr';
   theme: 'dark' | 'light';
 }
 
 const APP_KEY = 'appData';
 
+export const DEFAULT_GEO_SETTINGS: GeoSettings = {
+  baseLayer: 'standard',
+  visibility: {
+    markers: true,
+    routes: true,
+    polygons: true,
+    tunisiaOverlay: true,
+    customMaps: true,
+  },
+};
+
 const DEFAULT_DATA: AppData = {
   folders: [],
   activity: [],
   projects: [],
   bookmarks: [],
+  routes: [],
+  polygons: [],
+  customMaps: [],
+  geoSettings: DEFAULT_GEO_SETTINGS,
   language: 'ar',
   theme: 'dark',
 };
 
 export async function loadAppData(): Promise<AppData> {
   const stored = await getData<Partial<AppData>>(APP_KEY);
-  return { ...DEFAULT_DATA, ...stored };
+  return {
+    ...DEFAULT_DATA,
+    ...stored,
+    routes: Array.isArray(stored?.routes) ? stored.routes : [],
+    polygons: Array.isArray(stored?.polygons) ? stored.polygons : [],
+    customMaps: Array.isArray(stored?.customMaps) ? stored.customMaps : [],
+    geoSettings: {
+      baseLayer: stored?.geoSettings?.baseLayer ?? DEFAULT_GEO_SETTINGS.baseLayer,
+      visibility: {
+        ...DEFAULT_GEO_SETTINGS.visibility,
+        ...(stored?.geoSettings?.visibility ?? {}),
+      },
+    },
+  };
 }
 
 export async function saveAppData(data: AppData): Promise<void> {
