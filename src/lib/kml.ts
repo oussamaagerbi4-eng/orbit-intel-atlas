@@ -345,7 +345,9 @@ export function parseKmlText(xmlText: string): KmlImportResult | KmlImportError 
   });
 
   if (markers.length === 0 && routes.length === 0 && polygons.length === 0) {
-    return { ok: false, error: 'no_features', detail: warnings[0] };
+    return warnings[0]
+      ? { ok: false, error: 'no_features', detail: warnings[0] }
+      : { ok: false, error: 'no_features' };
   }
 
   return { ok: true, markers, routes, polygons, warnings };

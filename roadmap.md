@@ -1,9 +1,9 @@
 # TIU UX Corrections & Geo Intelligence Upgrade
 
-- [ ] Part 1: Mobile UX — disable accidental long-press text selection on non-editable UI while preserving inputs, textareas, notes, and document text; verify published badge status
-- [ ] Part 2: Geo Core Stability — rock-solid Leaflet lifecycle (no duplicate maps/layers, clean ResizeObserver + navigation recovery) & independent map appearance (decoupled from global Dark/Light theme)
-- [ ] Part 3: Advanced Geographic Tools — coordinate (DD/DDM/DMS) + Tunisian offline/online search, custom tactical markers (drag/move/edit/categories/icons/colors), editable routes (vertices/colors/styles/distance), geodesic distance & area measurement + live coordinate HUD
-- [ ] Part 4: KML Support & Data Management — validated KML/KMZ import and KML export with round-trip integrity, full local persistence in IndexedDB + backup/restore compatibility
-- [ ] Part 5: Tunisia Offline Map — bundled offline Tunisia vector boundaries/governorates/localities/corridors + genuine downloadable IndexedDB offline tile pack manager with storage usage, availability indicators, and honest online-only labels
+- [x] Part 1: Mobile UX — disabled accidental long-press text selection on non-editable UI while preserving inputs, textareas, notes, and document text; verified published badge status (no badge in TIU code; platform badge requires Pro+ plan to hide)
+- [ ] Part 2: Geo Core Stability — map appearance decoupled from global Dark/Light theme in CSS; Leaflet lifecycle & persisted base style wiring in GeoScreen still pending
+- [ ] Part 3: Advanced Geographic Tools — pure libraries implemented (`src/lib/geo.ts`, `src/lib/tunisiaData.ts`); GeoScreen UI, marker/route modals, vertex editing, and measurement HUD still pending
+- [ ] Part 4: KML Support & Data Management — data schema (`src/lib/dataStore.ts`) and KML/KMZ engine (`src/lib/kml.ts`) implemented; UI wiring still pending
+- [ ] Part 5: Tunisia Offline Map — Tunisia offline dataset (`src/lib/tunisiaData.ts`) and IndexedDB tile pack store (`src/lib/offlineTiles.ts`) implemented; OfflineTileLayer & Offline Manager UI still pending
 - [ ] Part 6 & 7: Layer visibility controls, object categorization, clean responsive Premium Cyber Intelligence Geo workspace (AR RTL & FR LTR, desktop & Samsung Android)
 - [ ] Part 8: Automated unit tests + full Playwright verification of all 15 QA items (desktop & mobile, AR & FR, dark & light, offline mode)
