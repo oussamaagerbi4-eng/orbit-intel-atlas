@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Map as MapIcon,
   Search,
@@ -7,83 +7,184 @@ import {
   Layers,
   Route,
   Upload,
+  Download,
   Loader2,
   WifiOff,
   AlertCircle,
   RotateCw,
+  Ruler,
+  Pentagon,
+  Pencil,
+  Undo2,
+  Check,
+  X,
+  Eye,
+  EyeOff,
+  HardDriveDownload,
+  FileUp,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import { t } from '@/lib/i18n';
-import { uid, type MapBookmark } from '@/lib/dataStore';
+import { t, type TranslationKey } from '@/lib/i18n';
+import {
+  uid,
+  type CustomMapRecord,
+  type GeoCategory,
+  type GeoLayerVisibility,
+  type MapBaseLayer,
+  type MapBookmark,
+  type MarkerIconId,
+  type RouteLineStyle,
+} from '@/lib/dataStore';
 import { importFile, retrieveFileBlob } from '@/lib/fileService';
 import { Modal } from '@/components/Modal';
-import { TUNISIA_BOUNDS, controlCorners } from '@/lib/geo';
+import {
+  TUNISIA_BOUNDS,
+  TUNISIA_CENTER,
+  CATEGORY_DEFAULTS,
+  GEO_CATEGORIES,
+  GEO_COLORS,
+  MARKER_ICONS,
+  controlCorners,
+  formatArea,
+  formatDD,
+  formatDMS,
+  formatDistance,
+  markerSvgHtml,
+  parseCoordinates,
+  polygonAreaSqMeters,
+  polygonPerimeter,
+  routeDashArray,
+  routeDistance,
+} from '@/lib/geo';
+import { TUNISIA_BORDER_POLYGON, TUNISIA_CORRIDORS, TUNISIA_PLACES, searchTunisiaPlaces, type TunisiaPlace } from '@/lib/tunisiaData';
+import { exportGeoToKml, importKmlOrKmzFile } from '@/lib/kml';
+import {
+  OFFLINE_REGION_PACKS,
+  deleteOfflinePack,
+  downloadOfflinePack,
+  estimatePackTileCount,
+  formatByteSize,
+  getCachedTileBlob,
+  getOfflineTileStats,
+  type DownloadedPackMeta,
+  type PackDownloadProgress,
+} from '@/lib/offlineTiles';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 
-interface CustomMap {
-  id: string;
-  fileId: string;
-  name: string;
-  bounds: [[number, number], [number, number]];
-}
+type LatLng = [number, number];
+type Tool = 'none' | 'route' | 'distance' | 'area';
 
-type LayerMode = 'standard' | 'terrain' | 'aerial';
-
-const LAYER_URLS: Record<LayerMode, string> = {
-  standard: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+const LAYER_URLS: Record<MapBaseLayer, string> = {
+  standard: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   terrain: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
   aerial: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
 };
 
-const LAYER_ATTR: Record<LayerMode, string> = {
+const LAYER_ATTR: Record<MapBaseLayer, string> = {
   standard: '© OpenStreetMap contributors',
   terrain: '© OpenTopoMap (CC-BY-SA)',
   aerial: 'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics',
 };
 
+/** Standard layer reads downloaded Tunisia tiles from IndexedDB first, then the network. */
+const OfflineFirstTileLayer = L.TileLayer.extend({
+  createTile(this: L.TileLayer, coords: L.Coords, done: L.DoneCallback) {
+    const img = document.createElement('img');
+    img.alt = '';
+    img.setAttribute('role', 'presentation');
+    const fromNetwork = () => {
+      img.onload = () => done(undefined, img);
+      img.onerror = () => done(new Error('tile'), img);
+      img.src = this.getTileUrl(coords);
+    };
+    void getCachedTileBlob('standard', coords.z, coords.x, coords.y).then((blob) => {
+      if (!blob) return fromNetwork();
+      const url = URL.createObjectURL(blob);
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        done(undefined, img);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        fromNetwork();
+      };
+      img.src = url;
+    });
+    return img;
+  },
+}) as unknown as new (url: string, options: L.TileLayerOptions) => L.TileLayer;
+
+interface MarkerForm {
+  id: string | null;
+  lat: number;
+  lng: number;
+  zoom: number;
+  name: string;
+  note: string;
+  category: GeoCategory;
+  icon: MarkerIconId;
+  color: string;
+}
+
+interface ShapeForm {
+  kind: 'route' | 'zone';
+  name: string;
+  category: GeoCategory;
+  color: string;
+  style: RouteLineStyle;
+}
+
+const catKey = (c: GeoCategory) => `cat_${c}` as TranslationKey;
+const fieldCls = 'w-full glass rounded-xl px-3 py-2 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40';
+const chipCls = 'flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium glass transition-colors';
+
 export function GeoPage() {
   const { data, mutate, showToast } = useApp();
   const lang = data.language;
+  const settings = data.geoSettings;
+  const vis = settings.visibility;
+
   const mapRef = useRef<L.Map | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const markerLayerRef = useRef<L.LayerGroup | null>(null);
-  const routeLayerRef = useRef<L.LayerGroup | null>(null);
-  const routePointsRef = useRef<Array<[number, number]>>([]);
+  const layers = useRef<Record<'markers' | 'routes' | 'polygons' | 'tunisia' | 'draft' | 'edit' | 'search', L.LayerGroup> | null>(null);
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const zoomControlRef = useRef<L.Control.Zoom | null>(null);
   const imgOverlayRef = useRef<L.ImageOverlay | null>(null);
-  const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const tileErrorsRef = useRef(0);
   const tileLoadedRef = useRef(0);
+  const initialBaseRef = useRef<MapBaseLayer>(settings.baseLayer);
 
-  // Latest-value refs so the map click handler never reads stale state
-  const routeModeRef = useRef(false);
-  const bookmarkModalRef = useRef(false);
-  const [routeMode, setRouteMode] = useState(false);
-  const [bookmarkModal, setBookmarkModal] = useState<{ lat: number; lng: number; zoom: number } | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+  const [tool, setTool] = useState<Tool>('none');
+  const toolRef = useRef<Tool>('none');
+  const [draft, setDraft] = useState<LatLng[]>([]);
+  const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
+  const [markerForm, setMarkerForm] = useState<MarkerForm | null>(null);
+  const modalOpenRef = useRef(false);
+  const [shapeForm, setShapeForm] = useState<ShapeForm | null>(null);
 
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Array<{ display_name: string; lat: string; lon: string }>>([]);
+  const [onlineResults, setOnlineResults] = useState<Array<{ display_name: string; lat: string; lon: string }>>([]);
+  const [placeResults, setPlaceResults] = useState<TunisiaPlace[]>([]);
   const [searching, setSearching] = useState(false);
-  const [layer, setLayer] = useState<LayerMode>('standard');
-  const [customMaps, setCustomMaps] = useState<CustomMap[]>([]);
+  const [layer, setLayer] = useState<MapBaseLayer>(settings.baseLayer);
   const [activeCustom, setActiveCustom] = useState<string | null>(null);
-  const [bookmarkName, setBookmarkName] = useState('');
   const [mapImportOpen, setMapImportOpen] = useState(false);
   const [mapName, setMapName] = useState('');
   const [pendingMapFile, setPendingMapFile] = useState<globalThis.File | null>(null);
+  const [offlineOpen, setOfflineOpen] = useState(false);
+  const kmlInputRef = useRef<HTMLInputElement>(null);
 
-  // 'idle' = waiting for layout, 'loading' = tiles in flight, 'ready', 'error'
   const [tileState, setTileState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [online, setOnline] = useState(navigator.onLine);
 
   useEffect(() => {
-    routeModeRef.current = routeMode;
-  }, [routeMode]);
+    toolRef.current = tool;
+  }, [tool]);
   useEffect(() => {
-    bookmarkModalRef.current = !!bookmarkModal;
-  }, [bookmarkModal]);
+    modalOpenRef.current = !!markerForm || !!shapeForm;
+  }, [markerForm, shapeForm]);
 
   useEffect(() => {
     const on = () => setOnline(true);
@@ -99,34 +200,26 @@ export function GeoPage() {
   const attachTileHandlers = useCallback((tl: L.TileLayer) => {
     tileErrorsRef.current = 0;
     tileLoadedRef.current = 0;
-    tl.on('tileloadstart', () => {
-      setTileState((s) => (s === 'ready' ? s : 'loading'));
-    });
+    tl.on('tileloadstart', () => setTileState((s) => (s === 'ready' ? s : 'loading')));
     tl.on('tileload', () => {
       tileLoadedRef.current += 1;
       setTileState('ready');
     });
     tl.on('tileerror', () => {
       tileErrorsRef.current += 1;
-      // Only surface an error once tiles have actually had a chance to load
-      if (tileLoadedRef.current === 0 && tileErrorsRef.current >= 3) {
-        setTileState('error');
-      }
+      if (tileLoadedRef.current === 0 && tileErrorsRef.current >= 3) setTileState('error');
     });
   }, []);
 
   const setBaseLayerInternal = useCallback(
-    (mode: LayerMode, map: L.Map): L.TileLayer => {
+    (mode: MapBaseLayer, map: L.Map): L.TileLayer => {
       if (baseLayerRef.current) {
         map.removeLayer(baseLayerRef.current);
         baseLayerRef.current = null;
       }
-      const tl = L.tileLayer(LAYER_URLS[mode], {
-        attribution: LAYER_ATTR[mode],
-        // small native retry: Leaflet re-requests an errored tile URL once
-        errorTileUrl: undefined,
-        keepBuffer: 2,
-      }).addTo(map);
+      const opts: L.TileLayerOptions = { attribution: LAYER_ATTR[mode], keepBuffer: 2, maxZoom: 19 };
+      const tl = (mode === 'standard' ? new OfflineFirstTileLayer(LAYER_URLS[mode], opts) : L.tileLayer(LAYER_URLS[mode], opts)).addTo(map);
+      tl.bringToBack();
       attachTileHandlers(tl);
       baseLayerRef.current = tl;
       setTileState('loading');
@@ -137,167 +230,415 @@ export function GeoPage() {
 
   const retryTiles = useCallback(() => {
     const map = mapRef.current;
-    if (!map) return;
-    setBaseLayerInternal(layer, map);
-    map.eachLayer((l) => {
-      if (l instanceof L.TileLayer) l.redraw();
-    });
+    if (map) setBaseLayerInternal(layer, map);
   }, [layer, setBaseLayerInternal]);
 
-  const setLayerMode = useCallback(
-    (mode: LayerMode) => {
-      setLayer(mode);
-      setActiveCustom(null);
-      const map = mapRef.current;
-      if (!map) return;
-      setBaseLayerInternal(mode, map);
-      if (imgOverlayRef.current) {
-        map.removeLayer(imgOverlayRef.current);
-        imgOverlayRef.current = null;
-      }
-    },
-    [setBaseLayerInternal]
-  );
+  function setBaseLayer(mode: MapBaseLayer) {
+    setLayer(mode);
+    setActiveCustom(null);
+    void mutate((d) => ({ ...d, geoSettings: { ...d.geoSettings, baseLayer: mode } }));
+    const map = mapRef.current;
+    if (!map) return;
+    setBaseLayerInternal(mode, map);
+    if (imgOverlayRef.current) {
+      map.removeLayer(imgOverlayRef.current);
+      imgOverlayRef.current = null;
+    }
+  }
 
-  // Map lifecycle: init only after the container has a real size, track it with
-  // ResizeObserver, and tear down cleanly on unmount.
+  function setVisibility(key: keyof GeoLayerVisibility, value: boolean) {
+    void mutate((d) => ({
+      ...d,
+      geoSettings: { ...d.geoSettings, visibility: { ...d.geoSettings.visibility, [key]: value } },
+    }));
+  }
+
+  // Map lifecycle: create once the container has a real size; every observer is disconnected on unmount.
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     let disposed = false;
     let map: L.Map | null = null;
+    let sizeRo: ResizeObserver | null = null;
 
-    function initWhenVisible() {
-      if (disposed || map || !el) return;
-      // Wait until the container is actually laid out with a non-zero box;
-      // initializing earlier is the root cause of the blank-map glitch.
-      if (el.clientWidth < 10 || el.clientHeight < 10) return;
-
-      map = L.map(el, {
-        // added below at the corner that matches the reading direction
-        zoomControl: false,
-        // avoid double zoom on touch devices
-        touchZoom: true,
-      });
-      // Open on Tunisia, fitted to whatever shape the map has (phone or desktop).
+    const init = () => {
+      if (disposed || map || el.clientWidth < 10 || el.clientHeight < 10) return;
+      bootRo.disconnect();
+      map = L.map(el, { zoomControl: false, touchZoom: true });
       map.fitBounds(TUNISIA_BOUNDS, { animate: false });
       const corners = controlCorners(document.documentElement.dir === 'rtl' ? 'rtl' : 'ltr');
       zoomControlRef.current = L.control.zoom({ position: corners.zoom }).addTo(map);
       map.attributionControl.setPosition(corners.attribution);
+      L.control.scale({ position: corners.attribution, imperial: false }).addTo(map);
       mapRef.current = map;
-      markerLayerRef.current = L.layerGroup().addTo(map);
-      routeLayerRef.current = L.layerGroup().addTo(map);
-      setBaseLayerInternal('standard', map);
+      layers.current = {
+        tunisia: L.layerGroup().addTo(map),
+        polygons: L.layerGroup().addTo(map),
+        routes: L.layerGroup().addTo(map),
+        markers: L.layerGroup().addTo(map),
+        draft: L.layerGroup().addTo(map),
+        edit: L.layerGroup().addTo(map),
+        search: L.layerGroup().addTo(map),
+      };
+      setBaseLayerInternal(initialBaseRef.current, map);
 
       map.on('click', (e: L.LeafletMouseEvent) => {
-        if (bookmarkModalRef.current) return;
-        if (routeModeRef.current) {
-          routePointsRef.current.push([e.latlng.lat, e.latlng.lng]);
-          L.circleMarker([e.latlng.lat, e.latlng.lng], { radius: 4, color: '#22d3ee' }).addTo(routeLayerRef.current!);
-          if (routePointsRef.current.length > 1) {
-            L.polyline(routePointsRef.current, { color: '#22d3ee', weight: 3 }).addTo(routeLayerRef.current!);
-          }
-        } else {
-          setBookmarkModal({ lat: e.latlng.lat, lng: e.latlng.lng, zoom: map!.getZoom() });
+        if (modalOpenRef.current) return;
+        const p: LatLng = [e.latlng.lat, e.latlng.lng];
+        if (toolRef.current !== 'none') {
+          setDraft((prev) => [...prev, p]);
+          return;
         }
+        const def = CATEGORY_DEFAULTS.general;
+        setMarkerForm({ id: null, lat: p[0], lng: p[1], zoom: map!.getZoom(), name: '', note: '', category: 'general', icon: def.icon, color: def.color });
       });
 
-      // Re-measure whenever the container box changes (rotation, resize,
-      // sidebar transitions, fonts loading late on Samsung browsers).
-      const ro = new ResizeObserver(() => {
-        mapRef.current?.invalidateSize({ animate: false });
-      });
-      ro.observe(el);
-      resizeObserverRef.current = ro;
+      sizeRo = new ResizeObserver(() => mapRef.current?.invalidateSize({ animate: false }));
+      sizeRo.observe(el);
+      requestAnimationFrame(() => mapRef.current?.invalidateSize({ animate: false }));
+      setMapReady(true);
+    };
 
-      // one deferred measurement right after init for late CSS/font layout
-      requestAnimationFrame(() => {
-        mapRef.current?.invalidateSize({ animate: false });
-      });
-    }
-
-    initWhenVisible();
-    // If the container was still zero-sized (e.g. mid navigation transition),
-    // observe it and initialize as soon as it gains a real box.
-    if (!map) {
-      const bootRo = new ResizeObserver(() => initWhenVisible());
-      bootRo.observe(el);
-      resizeObserverRef.current = bootRo;
-    }
+    const bootRo = new ResizeObserver(() => init());
+    bootRo.observe(el);
+    init();
 
     return () => {
       disposed = true;
-      resizeObserverRef.current?.disconnect();
-      resizeObserverRef.current = null;
-      if (map) {
-        map.remove();
-        map = null;
-      }
+      bootRo.disconnect();
+      sizeRo?.disconnect();
+      map?.remove();
+      map = null;
       mapRef.current = null;
-      markerLayerRef.current = null;
-      routeLayerRef.current = null;
+      layers.current = null;
       baseLayerRef.current = null;
       zoomControlRef.current = null;
       imgOverlayRef.current = null;
+      setMapReady(false);
       setTileState('idle');
     };
   }, [setBaseLayerInternal]);
 
-  // Keep Leaflet's own controls on the correct side when the language changes.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     const corners = controlCorners(lang === 'ar' ? 'rtl' : 'ltr');
     zoomControlRef.current?.setPosition(corners.zoom);
     map.attributionControl.setPosition(corners.attribution);
-  }, [lang]);
+  }, [lang, mapReady]);
 
-  // render markers from bookmarks + notes
+  // Markers
   useEffect(() => {
-    const layer = markerLayerRef.current;
-    if (!layer) return;
-    layer.clearLayers();
+    const g = layers.current?.markers;
+    if (!g) return;
+    g.clearLayers();
+    if (!vis.markers) return;
     for (const b of data.bookmarks) {
-      L.marker([b.lat, b.lng], {
+      const cat = b.category ?? 'general';
+      const icon = b.icon ?? CATEGORY_DEFAULTS[cat].icon;
+      const color = b.color ?? CATEGORY_DEFAULTS[cat].color;
+      const m = L.marker([b.lat, b.lng], {
+        draggable: tool === 'none',
+        icon: L.divIcon({ className: '', html: markerSvgHtml(icon, color), iconSize: [28, 28], iconAnchor: [14, 14] }),
+      })
+        .bindTooltip(escapeHtml(b.name), { direction: 'top', offset: [0, -14] })
+        .addTo(g);
+      m.on('click', () => {
+        if (toolRef.current !== 'none') return;
+        setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon, color });
+      });
+      m.on('dragend', () => {
+        const ll = m.getLatLng();
+        void mutate((d) => ({
+          ...d,
+          bookmarks: d.bookmarks.map((x) => (x.id === b.id ? { ...x, lat: ll.lat, lng: ll.lng, updatedAt: Date.now() } : x)),
+        }));
+      });
+    }
+  }, [data.bookmarks, vis.markers, tool, mapReady, mutate]);
+
+  // Saved routes
+  useEffect(() => {
+    const g = layers.current?.routes;
+    if (!g) return;
+    g.clearLayers();
+    if (!vis.routes) return;
+    for (const r of data.routes) {
+      const dash = routeDashArray(r.style);
+      L.polyline(r.points, {
+        color: r.color,
+        weight: editingRouteId === r.id ? 5 : 4,
+        bubblingMouseEvents: false,
+        ...(dash ? { dashArray: dash } : {}),
+      })
+        .bindTooltip(`${escapeHtml(r.name)} — ${formatDistance(routeDistance(r.points), lang)}`, { sticky: true })
+        .on('click', () => {
+          if (toolRef.current === 'none') setEditingRouteId(r.id);
+        })
+        .addTo(g);
+    }
+  }, [data.routes, vis.routes, editingRouteId, lang, mapReady]);
+
+  // Vertex editing for the selected route
+  useEffect(() => {
+    const g = layers.current?.edit;
+    if (!g) return;
+    g.clearLayers();
+    const r = data.routes.find((x) => x.id === editingRouteId);
+    if (!r || !vis.routes) return;
+    const pts: LatLng[] = r.points.map((p) => [p[0], p[1]]);
+    const line = L.polyline(pts, { color: '#ffffff', weight: 1, dashArray: '4 4', interactive: false }).addTo(g);
+    pts.forEach((p, i) => {
+      const v = L.marker(p, {
+        draggable: true,
         icon: L.divIcon({
           className: '',
-          html: `<div style="width:14px;height:14px;border-radius:50%;background:#22d3ee;border:3px solid rgba(34,211,238,0.35);box-shadow:0 0 8px rgba(34,211,238,0.6)"></div>`,
-          iconSize: [14, 14],
-          iconAnchor: [7, 7],
+          html: `<div style="width:16px;height:16px;border-radius:50%;background:#fff;border:3px solid ${r.color}"></div>`,
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
         }),
-      })
-        .bindPopup(`<b>${escapeHtml(b.name)}</b><br/>${escapeHtml(b.note)}`)
-        .addTo(layer);
-    }
-  }, [data.bookmarks]);
+      }).addTo(g);
+      v.on('drag', () => {
+        const ll = v.getLatLng();
+        pts[i] = [ll.lat, ll.lng];
+        line.setLatLngs(pts);
+      });
+      v.on('dragend', () => {
+        const next = pts.map((q) => [q[0], q[1]] as LatLng);
+        void mutate((d) => ({
+          ...d,
+          routes: d.routes.map((x) => (x.id === r.id ? { ...x, points: next, updatedAt: Date.now() } : x)),
+        }));
+      });
+    });
+  }, [editingRouteId, data.routes, vis.routes, mapReady, mutate]);
 
-  async function searchLocation() {
-    if (!query.trim()) return;
-    setSearching(true);
-    try {
-      const res = await fetch(
-        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(query.trim())}`,
-        { headers: { Accept: 'application/json' } }
-      );
-      const json = await res.json();
-      setResults(Array.isArray(json) ? json : []);
-    } catch {
-      setResults([]);
-      showToast(lang === 'ar' ? 'تعذر الوصول لخدمة البحث — تحقق من الاتصال' : 'Service de recherche indisponible — vérifiez la connexion');
-    } finally {
-      setSearching(false);
+  // Zones (polygons)
+  useEffect(() => {
+    const g = layers.current?.polygons;
+    if (!g) return;
+    g.clearLayers();
+    if (!vis.polygons) return;
+    for (const p of data.polygons) {
+      L.polygon(p.points, { color: p.color, weight: 2, fillOpacity: 0.15, bubblingMouseEvents: false })
+        .bindTooltip(`${escapeHtml(p.name)} — ${formatArea(polygonAreaSqMeters(p.points), lang)}`, { sticky: true })
+        .addTo(g);
     }
+  }, [data.polygons, vis.polygons, lang, mapReady]);
+
+  // Offline Tunisia overlay: border, main corridors, governorate seats
+  useEffect(() => {
+    const g = layers.current?.tunisia;
+    if (!g) return;
+    g.clearLayers();
+    if (!vis.tunisiaOverlay) return;
+    L.polygon(TUNISIA_BORDER_POLYGON, { color: '#22d3ee', weight: 2, dashArray: '6 4', fill: false, interactive: false }).addTo(g);
+    for (const c of TUNISIA_CORRIDORS) {
+      L.polyline(c.points, { color: '#f59e0b', weight: 1.5, opacity: 0.6, interactive: false }).addTo(g);
+    }
+    for (const p of TUNISIA_PLACES) {
+      if (p.kind === 'country') continue;
+      L.circleMarker([p.lat, p.lng], {
+        radius: p.kind === 'governorate' ? 4 : 2.5,
+        color: '#0b1220',
+        weight: 1,
+        fillColor: p.kind === 'governorate' ? '#22d3ee' : '#94a3b8',
+        fillOpacity: 0.9,
+        bubblingMouseEvents: false,
+      })
+        .bindTooltip(lang === 'ar' ? p.nameAr : p.nameFr, { direction: 'top' })
+        .addTo(g);
+    }
+  }, [vis.tunisiaOverlay, lang, mapReady]);
+
+  // Draft drawing (route / distance / area)
+  useEffect(() => {
+    const g = layers.current?.draft;
+    if (!g) return;
+    g.clearLayers();
+    if (tool === 'none') return;
+    const color = tool === 'route' ? '#22d3ee' : '#f59e0b';
+    for (const p of draft) L.circleMarker(p, { radius: 4, color, interactive: false }).addTo(g);
+    if (tool === 'area' && draft.length > 2) {
+      L.polygon(draft, { color, weight: 2, fillOpacity: 0.15, interactive: false }).addTo(g);
+    } else if (draft.length > 1) {
+      L.polyline(draft, { color, weight: 3, dashArray: tool === 'route' ? undefined : '6 4', interactive: false }).addTo(g);
+    }
+  }, [draft, tool, mapReady]);
+
+  function startTool(next: Tool) {
+    setEditingRouteId(null);
+    setDraft([]);
+    setTool((cur) => (cur === next ? 'none' : next));
+  }
+
+  // --- Search ---
+  function showSearchPin(lat: number, lng: number, label: string) {
+    const g = layers.current?.search;
+    if (!g) return;
+    g.clearLayers();
+    L.circleMarker([lat, lng], { radius: 9, color: '#22d3ee', weight: 3, fillOpacity: 0.2 })
+      .bindTooltip(escapeHtml(label), { permanent: true, direction: 'top' })
+      .addTo(g);
   }
 
   function flyTo(lat: number, lng: number, zoom = 12) {
     mapRef.current?.flyTo([lat, lng], zoom, { duration: 1 });
   }
 
-  function setBaseLayer(mode: LayerMode) {
-    setLayerMode(mode);
+  function onQueryChange(v: string) {
+    setQuery(v);
+    setOnlineResults([]);
+    setPlaceResults(parseCoordinates(v).ok ? [] : searchTunisiaPlaces(v, 6));
   }
 
-  async function activateCustomMap(m: CustomMap) {
+  async function searchLocation() {
+    const q = query.trim();
+    if (!q) return;
+    const coords = parseCoordinates(q);
+    if (coords.ok) {
+      flyTo(coords.lat, coords.lng, 13);
+      showSearchPin(coords.lat, coords.lng, formatDD(coords.lat, coords.lng));
+      setPlaceResults([]);
+      return;
+    }
+    if (coords.reason !== 'not_coords') {
+      showToast(t(lang, 'coordsInvalid'));
+      return;
+    }
+    setPlaceResults(searchTunisiaPlaces(q, 6));
+    if (!navigator.onLine) return;
+    setSearching(true);
+    try {
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`, {
+        headers: { Accept: 'application/json' },
+      });
+      const json: unknown = await res.json();
+      setOnlineResults(Array.isArray(json) ? json : []);
+    } catch {
+      setOnlineResults([]);
+      showToast(lang === 'ar' ? 'تعذر الوصول لخدمة البحث — تحقق من الاتصال' : 'Service de recherche indisponible — vérifiez la connexion');
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  function pickResult(lat: number, lng: number, label: string, zoom = 12) {
+    flyTo(lat, lng, zoom);
+    showSearchPin(lat, lng, label);
+    setOnlineResults([]);
+    setPlaceResults([]);
+    setQuery('');
+  }
+
+  // --- Markers ---
+  async function saveMarker() {
+    const f = markerForm;
+    if (!f || !f.name.trim()) return;
+    const now = Date.now();
+    if (f.id) {
+      await mutate((d) => ({
+        ...d,
+        bookmarks: d.bookmarks.map((x) =>
+          x.id === f.id ? { ...x, name: f.name.trim(), note: f.note, category: f.category, icon: f.icon, color: f.color, updatedAt: now } : x
+        ),
+      }));
+    } else {
+      const b: MapBookmark = {
+        id: uid('bm'),
+        name: f.name.trim(),
+        lat: f.lat,
+        lng: f.lng,
+        zoom: f.zoom,
+        note: f.note,
+        createdAt: now,
+        category: f.category,
+        icon: f.icon,
+        color: f.color,
+        updatedAt: now,
+      };
+      await mutate((d) => ({ ...d, bookmarks: [...d.bookmarks, b] }));
+      showToast(t(lang, 'bookmarkAdded'));
+    }
+    setMarkerForm(null);
+  }
+
+  function removeItem(kind: 'bookmarks' | 'routes' | 'polygons', id: string) {
+    if (!window.confirm(t(lang, 'confirmDeleteItem'))) return;
+    if (kind === 'routes' && editingRouteId === id) setEditingRouteId(null);
+    void mutate((d) => {
+      if (kind === 'bookmarks') return { ...d, bookmarks: d.bookmarks.filter((x) => x.id !== id) };
+      if (kind === 'routes') return { ...d, routes: d.routes.filter((x) => x.id !== id) };
+      return { ...d, polygons: d.polygons.filter((x) => x.id !== id) };
+    });
+  }
+
+  // --- Routes / zones ---
+  async function saveShape() {
+    const f = shapeForm;
+    if (!f || !f.name.trim()) return;
+    const now = Date.now();
+    const points = draft.map((p) => [p[0], p[1]] as LatLng);
+    if (f.kind === 'route') {
+      await mutate((d) => ({
+        ...d,
+        routes: [
+          ...d.routes,
+          { id: uid('rt'), name: f.name.trim(), description: '', category: f.category, color: f.color, style: f.style, points, createdAt: now, updatedAt: now },
+        ],
+      }));
+    } else {
+      await mutate((d) => ({
+        ...d,
+        polygons: [...d.polygons, { id: uid('pg'), name: f.name.trim(), description: '', category: f.category, color: f.color, points, createdAt: now, updatedAt: now }],
+      }));
+    }
+    setShapeForm(null);
+    setDraft([]);
+    setTool('none');
+  }
+
+  // --- KML ---
+  function exportKml() {
+    if (!data.bookmarks.length && !data.routes.length && !data.polygons.length) {
+      showToast(t(lang, 'kmlEmptyExport'));
+      return;
+    }
+    const kml = exportGeoToKml({ markers: data.bookmarks, routes: data.routes, polygons: data.polygons });
+    const url = URL.createObjectURL(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `TIU-geo-${new Date().toISOString().slice(0, 10)}.kml`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function onKmlFile(file: globalThis.File | undefined) {
+    if (!file) return;
+    const res = await importKmlOrKmzFile(file);
+    if (!res.ok) {
+      showToast(t(lang, res.error === 'no_features' ? 'kmlNothing' : 'kmlInvalid'));
+      return;
+    }
+    await mutate((d) => ({
+      ...d,
+      bookmarks: [...d.bookmarks, ...res.markers],
+      routes: [...d.routes, ...res.routes],
+      polygons: [...d.polygons, ...res.polygons],
+    }));
+    const all: LatLng[] = [
+      ...res.markers.map((m) => [m.lat, m.lng] as LatLng),
+      ...res.routes.flatMap((r) => r.points),
+      ...res.polygons.flatMap((p) => p.points),
+    ];
+    if (all.length) mapRef.current?.fitBounds(L.latLngBounds(all), { padding: [30, 30], maxZoom: 14 });
+    showToast(`${t(lang, 'kmlImported')}: ${res.markers.length + res.routes.length + res.polygons.length}`);
+  }
+
+  // --- Custom image maps (now kept on the device) ---
+  async function activateCustomMap(m: CustomMapRecord) {
     const map = mapRef.current;
     if (!map) return;
     if (baseLayerRef.current) {
@@ -310,8 +651,7 @@ export function GeoPage() {
     }
     const blob = await retrieveFileBlob(m.fileId);
     if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    imgOverlayRef.current = L.imageOverlay(url, m.bounds).addTo(map);
+    imgOverlayRef.current = L.imageOverlay(URL.createObjectURL(blob), m.bounds).addTo(map);
     map.fitBounds(m.bounds);
     setActiveCustom(m.id);
   }
@@ -324,41 +664,39 @@ export function GeoPage() {
       return;
     }
     const center = mapRef.current?.getCenter();
-    const lat = center?.lat ?? 33.5;
-    const lng = center?.lng ?? 36.2;
-    const d = 0.08;
-    const m: CustomMap = {
+    const lat = center?.lat ?? TUNISIA_CENTER[0];
+    const lng = center?.lng ?? TUNISIA_CENTER[1];
+    const dd = 0.08;
+    const m: CustomMapRecord = {
       id: uid('cmap'),
       fileId: res.file.id,
       name: mapName.trim(),
       bounds: [
-        [lat - d, lng - d],
-        [lat + d, lng + d],
+        [lat - dd, lng - dd],
+        [lat + dd, lng + dd],
       ],
+      createdAt: Date.now(),
     };
-    setCustomMaps((prev) => [...prev, m]);
+    await mutate((d) => ({ ...d, customMaps: [...d.customMaps, m] }));
     setMapImportOpen(false);
     setMapName('');
     setPendingMapFile(null);
     await activateCustomMap(m);
   }
 
-  async function addBookmark() {
-    if (!bookmarkModal || !bookmarkName.trim()) return;
-    const b: MapBookmark = {
-      id: uid('bm'),
-      name: bookmarkName.trim(),
-      lat: bookmarkModal.lat,
-      lng: bookmarkModal.lng,
-      zoom: bookmarkModal.zoom,
-      note: '',
-      createdAt: Date.now(),
-    };
-    await mutate((d) => ({ ...d, bookmarks: [...d.bookmarks, b] }));
-    showToast(t(lang, 'bookmarkAdded'));
-    setBookmarkModal(null);
-    setBookmarkName('');
-  }
+  const draftLen = routeDistance(draft);
+  const hud =
+    tool === 'area'
+      ? `${t(lang, 'area')}: ${formatArea(draft.length > 2 ? polygonAreaSqMeters(draft) : 0, lang)} · ${t(lang, 'perimeter')}: ${formatDistance(draft.length > 2 ? polygonPerimeter(draft) : draftLen, lang)}`
+      : `${t(lang, 'distance')}: ${formatDistance(draftLen, lang)}`;
+  const lastPoint = draft[draft.length - 1];
+
+  const visRows: Array<[keyof GeoLayerVisibility, TranslationKey]> = [
+    ['markers', 'layerMarkers'],
+    ['routes', 'layerRoutes'],
+    ['polygons', 'layerPolygons'],
+    ['tunisiaOverlay', 'layerTunisia'],
+  ];
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
@@ -369,13 +707,19 @@ export function GeoPage() {
 
       <div className="grid lg:grid-cols-[1fr_320px] gap-5">
         {/* Map */}
-        <div className="glass rounded-2xl overflow-hidden relative min-h-[420px] lg:min-h-[560px]">
-          <div ref={containerRef} className="absolute inset-0" />
-          {/* Top row: Leaflet's zoom buttons occupy the start corner (space reserved by ps-11),
-              then status messages, then the layer switcher at the end. One row, so nothing overlaps. */}
+        <div className="glass rounded-2xl overflow-hidden relative min-h-[460px] lg:min-h-[600px] isolate">
+          <div ref={containerRef} data-testid="geo-map" className="absolute inset-0" />
           <div data-testid="map-top-controls" className="absolute top-3 inset-x-3 z-[500] flex items-start gap-2 ps-11 pointer-events-none">
             <div data-testid="map-status" className="flex-1 min-w-0 flex flex-col items-start gap-1.5">
-              {tileState === 'loading' && !activeCustom && (
+              {tool !== 'none' && (
+                <div data-testid="measure-hud" className="px-3 py-2 rounded-xl glass text-[11px] font-semibold text-accent-500 max-w-full pointer-events-auto">
+                  <div>{hud}</div>
+                  <div className="font-normal text-surface-500 dark:text-surface-400 mt-0.5">
+                    {lastPoint ? formatDMS(lastPoint[0], lastPoint[1]) : tool === 'route' ? t(lang, 'routeHint') : t(lang, 'measureHint')}
+                  </div>
+                </div>
+              )}
+              {tileState === 'loading' && !activeCustom && tool === 'none' && (
                 <div className="flex items-center gap-2 px-3 py-2 rounded-xl glass text-[11px] font-medium text-surface-500 dark:text-surface-400 max-w-full">
                   <Loader2 size={13} className="animate-spin text-accent-500" />
                   {t(lang, 'mapLoading')}
@@ -385,10 +729,7 @@ export function GeoPage() {
                 <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 rounded-xl glass text-[11px] font-medium text-amber-600 dark:text-amber-400 pointer-events-auto max-w-full">
                   <AlertCircle size={14} className="shrink-0" />
                   <span className="flex-1 min-w-24">{online ? t(lang, 'mapTilesError') : t(lang, 'mapOfflineNotice')}</span>
-                  <button
-                    onClick={retryTiles}
-                    className="flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-500/10 text-accent-500 hover:bg-accent-500/20 transition-colors shrink-0"
-                  >
+                  <button onClick={retryTiles} className="flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-500/10 text-accent-500 hover:bg-accent-500/20 transition-colors shrink-0">
                     <RotateCw size={12} />
                     {t(lang, 'retry')}
                   </button>
@@ -401,58 +742,78 @@ export function GeoPage() {
                 </div>
               )}
             </div>
-            {/* layer switcher */}
             <div data-testid="map-layers" className="shrink-0 flex flex-col gap-1.5 pointer-events-auto">
-              {(['standard', 'terrain', 'aerial'] as LayerMode[]).map((m) => (
+              {(['standard', 'terrain', 'aerial'] as MapBaseLayer[]).map((m) => (
                 <button
                   key={m}
                   onClick={() => setBaseLayer(m)}
+                  aria-pressed={layer === m && !activeCustom}
                   className={`min-h-8 px-3 py-1.5 rounded-lg text-[11px] font-medium text-start whitespace-nowrap glass transition-colors ${
                     layer === m && !activeCustom ? 'text-accent-500 border-accent-500/40' : ''
                   }`}
                 >
                   <Layers size={12} className="inline-block me-1" />
-                  {t(lang, m === 'standard' ? 'standard' : m === 'terrain' ? 'terrain' : 'aerial')}
+                  {t(lang, m)}
                 </button>
               ))}
-              <button
-                onClick={() => setMapImportOpen(true)}
-                className="min-h-8 px-3 py-1.5 rounded-lg text-[11px] font-medium text-start whitespace-nowrap glass hover:text-accent-500 transition-colors"
-              >
-                <Upload size={12} className="inline-block me-1" />
-                {t(lang, 'importMap')}
-              </button>
             </div>
           </div>
-          {/* route controls */}
-          {/* Sits above the attribution line so the two never collide on narrow maps. */}
-          <div data-testid="map-route-controls" className="absolute bottom-8 start-3 end-3 z-[500] flex flex-wrap gap-2 pointer-events-none [&>button]:pointer-events-auto">
-            <button
-              onClick={() => {
-                setRouteMode(!routeMode);
-                if (routeMode) routePointsRef.current = [];
-              }}
-              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium glass transition-colors ${routeMode ? 'text-accent-500 border-accent-500/40' : ''}`}
-            >
+
+          {/* Tools: above the attribution so they never collide */}
+          <div data-testid="map-route-controls" className="absolute bottom-10 start-3 end-3 z-[500] flex flex-wrap gap-2 pointer-events-none [&>button]:pointer-events-auto">
+            <button onClick={() => startTool('route')} aria-pressed={tool === 'route'} className={`${chipCls} ${tool === 'route' ? 'text-accent-500 border-accent-500/40' : ''}`}>
               <Route size={13} />
               {t(lang, 'drawRoute')}
             </button>
-            <button
-              onClick={() => {
-                routePointsRef.current = [];
-                routeLayerRef.current?.clearLayers();
-              }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium glass hover:text-red-500 transition-colors"
-            >
-              <Trash2 size={13} />
-              {t(lang, 'clearRoutes')}
+            <button onClick={() => startTool('distance')} aria-pressed={tool === 'distance'} className={`${chipCls} ${tool === 'distance' ? 'text-accent-500 border-accent-500/40' : ''}`}>
+              <Ruler size={13} />
+              {t(lang, 'measureDistance')}
             </button>
+            <button onClick={() => startTool('area')} aria-pressed={tool === 'area'} className={`${chipCls} ${tool === 'area' ? 'text-accent-500 border-accent-500/40' : ''}`}>
+              <Pentagon size={13} />
+              {t(lang, 'measureArea')}
+            </button>
+            {tool !== 'none' && draft.length > 0 && (
+              <button onClick={() => setDraft((p) => p.slice(0, -1))} className={chipCls}>
+                <Undo2 size={13} />
+                {t(lang, 'undoPoint')}
+              </button>
+            )}
+            {tool === 'route' && draft.length > 1 && (
+              <button
+                onClick={() => setShapeForm({ kind: 'route', name: '', category: 'general', color: '#22d3ee', style: 'solid' })}
+                className={`${chipCls} text-accent-500`}
+              >
+                <Check size={13} />
+                {t(lang, 'saveRoute')}
+              </button>
+            )}
+            {tool === 'area' && draft.length > 2 && (
+              <button
+                onClick={() => setShapeForm({ kind: 'zone', name: '', category: 'general', color: '#f59e0b', style: 'solid' })}
+                className={`${chipCls} text-accent-500`}
+              >
+                <Check size={13} />
+                {t(lang, 'saveAsZone')}
+              </button>
+            )}
+            {tool !== 'none' && (
+              <button onClick={() => startTool(tool)} className={`${chipCls} hover:text-red-500`}>
+                <X size={13} />
+                {t(lang, 'stop')}
+              </button>
+            )}
+            {editingRouteId && tool === 'none' && (
+              <button onClick={() => setEditingRouteId(null)} className={`${chipCls} text-accent-500`}>
+                <Check size={13} />
+                {t(lang, 'doneEditing')}
+              </button>
+            )}
           </div>
         </div>
 
         {/* Side panel */}
         <div className="space-y-4">
-          {/* Search */}
           <section className="glass rounded-2xl p-4">
             <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
               <Search size={15} className="text-accent-500" />
@@ -461,41 +822,109 @@ export function GeoPage() {
             <div className="flex gap-2">
               <input
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => onQueryChange(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && void searchLocation()}
                 placeholder={t(lang, 'searchLocation')}
-                className="flex-1 glass rounded-xl px-3 py-2 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
+                dir="auto"
+                className={`flex-1 min-w-0 ${fieldCls}`}
               />
               <button
                 onClick={() => void searchLocation()}
                 disabled={searching}
-                className="px-3 py-2 rounded-xl bg-accent-600 hover:bg-accent-700 text-white disabled:opacity-50 transition-colors"
+                className="px-3 py-2 rounded-xl bg-accent-600 hover:bg-accent-700 text-white disabled:opacity-50 transition-colors shrink-0"
                 aria-label={t(lang, 'search')}
               >
-                <Search size={15} />
+                {searching ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
               </button>
             </div>
-            {results.length > 0 && (
-              <ul className="mt-3 space-y-1">
-                {results.map((r, i) => (
-                  <li key={i}>
-                    <button
-                      onClick={() => {
-                        flyTo(parseFloat(r.lat), parseFloat(r.lon), 12);
-                        setResults([]);
-                        setQuery('');
-                      }}
-                      className="w-full text-start text-xs px-3 py-2 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors"
-                    >
-                      {r.display_name}
-                    </button>
-                  </li>
-                ))}
-              </ul>
+            <p className="text-[10px] text-surface-400 mt-2">{t(lang, 'searchHintGeo')}</p>
+            {placeResults.length > 0 && (
+              <>
+                <p className="text-[10px] font-semibold text-surface-400 mt-3 mb-1">{t(lang, 'offlinePlaces')}</p>
+                <ul data-testid="place-results" className="space-y-1">
+                  {placeResults.map((p) => (
+                    <li key={p.id}>
+                      <button
+                        onClick={() => pickResult(p.lat, p.lng, lang === 'ar' ? p.nameAr : p.nameFr, p.zoom)}
+                        className="w-full text-start text-xs px-3 py-2 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors"
+                      >
+                        <span className="font-medium">{lang === 'ar' ? p.nameAr : p.nameFr}</span>
+                        <span className="text-surface-400"> — {lang === 'ar' ? p.governorateAr : p.governorateFr}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {onlineResults.length > 0 && (
+              <>
+                <p className="text-[10px] font-semibold text-surface-400 mt-3 mb-1">{t(lang, 'onlineResults')}</p>
+                <ul className="space-y-1">
+                  {onlineResults.map((r, i) => (
+                    <li key={i}>
+                      <button
+                        onClick={() => pickResult(parseFloat(r.lat), parseFloat(r.lon), r.display_name.split(',')[0] ?? r.display_name)}
+                        className="w-full text-start text-xs px-3 py-2 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors"
+                      >
+                        {r.display_name}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
           </section>
 
-          {/* Bookmarks */}
+          <section className="glass rounded-2xl p-4">
+            <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+              <Eye size={15} className="text-accent-500" />
+              {t(lang, 'layersVisibility')}
+            </h3>
+            <ul className="space-y-1">
+              {visRows.map(([k, label]) => (
+                <li key={k}>
+                  <button
+                    onClick={() => setVisibility(k, !vis[k])}
+                    aria-pressed={vis[k]}
+                    className="w-full flex items-center gap-2 text-xs px-3 py-2 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors"
+                  >
+                    {vis[k] ? <Eye size={13} className="text-accent-500" /> : <EyeOff size={13} className="text-surface-400" />}
+                    <span className={vis[k] ? '' : 'text-surface-400'}>{t(lang, label)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="grid grid-cols-2 gap-2 mt-3">
+              <button onClick={() => kmlInputRef.current?.click()} className={`${chipCls} justify-center`}>
+                <FileUp size={13} />
+                {t(lang, 'kmlImport')}
+              </button>
+              <button onClick={exportKml} className={`${chipCls} justify-center`}>
+                <Download size={13} />
+                {t(lang, 'kmlExport')}
+              </button>
+              <button onClick={() => setOfflineOpen(true)} className={`${chipCls} justify-center`}>
+                <HardDriveDownload size={13} />
+                {t(lang, 'offlineMaps')}
+              </button>
+              <button onClick={() => setMapImportOpen(true)} className={`${chipCls} justify-center`}>
+                <Upload size={13} />
+                {t(lang, 'importMap')}
+              </button>
+            </div>
+            <input
+              ref={kmlInputRef}
+              type="file"
+              accept=".kml,.kmz,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz"
+              className="hidden"
+              data-testid="kml-input"
+              onChange={(e) => {
+                void onKmlFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </section>
+
           <section className="glass rounded-2xl p-4">
             <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
               <Bookmark size={15} className="text-accent-500" />
@@ -505,20 +934,76 @@ export function GeoPage() {
               <p className="text-xs text-surface-400 py-3 text-center">{t(lang, 'emptyBookmarks')}</p>
             ) : (
               <ul className="space-y-1 max-h-56 overflow-y-auto scrollbar-thin">
-                {data.bookmarks.map((b) => (
-                  <li key={b.id} className="flex items-center gap-2 group">
+                {data.bookmarks.map((b) => {
+                  const cat = b.category ?? 'general';
+                  return (
+                    <li key={b.id} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1">
+                      <button
+                        onClick={() => flyTo(b.lat, b.lng, b.zoom)}
+                        className="min-w-0 text-start text-xs px-3 py-2 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors"
+                      >
+                        <span className="flex items-center gap-1.5 font-medium truncate">
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: b.color ?? CATEGORY_DEFAULTS[cat].color }} />
+                          <span className="truncate">{b.name}</span>
+                        </span>
+                        <span className="block text-[10px] text-surface-400 truncate">
+                          {t(lang, catKey(cat))} · {formatDD(b.lat, b.lng, 4)}
+                        </span>
+                      </button>
+                      <button
+                        onClick={() =>
+                          setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: b.icon ?? CATEGORY_DEFAULTS[cat].icon, color: b.color ?? CATEGORY_DEFAULTS[cat].color })
+                        }
+                        className="p-1.5 text-surface-400 hover:text-accent-500"
+                        aria-label={t(lang, 'edit')}
+                      >
+                        <Pencil size={12} />
+                      </button>
+                      <button onClick={() => removeItem('bookmarks', b.id)} className="p-1.5 text-surface-400 hover:text-red-500" aria-label={t(lang, 'deleteBookmark')}>
+                        <Trash2 size={12} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="glass rounded-2xl p-4">
+            <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+              <Route size={15} className="text-accent-500" />
+              {t(lang, 'routes')} ({data.routes.length})
+            </h3>
+            {data.routes.length === 0 ? (
+              <p className="text-xs text-surface-400 py-3 text-center">{t(lang, 'emptyRoutes')}</p>
+            ) : (
+              <ul data-testid="route-list" className="space-y-1 max-h-56 overflow-y-auto scrollbar-thin">
+                {data.routes.map((r) => (
+                  <li key={r.id} className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1">
                     <button
-                      onClick={() => flyTo(b.lat, b.lng, b.zoom)}
-                      className="flex-1 text-start text-xs px-3 py-2 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors truncate"
+                      onClick={() => r.points.length && mapRef.current?.fitBounds(L.latLngBounds(r.points), { padding: [30, 30] })}
+                      className="min-w-0 text-start text-xs px-3 py-2 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors"
                     >
-                      <span className="font-medium">{b.name}</span>
-                      {b.note && <span className="block text-[10px] text-surface-400 truncate">{b.note}</span>}
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <span className="w-3 h-1 rounded-full shrink-0" style={{ background: r.color }} />
+                        <span className="truncate">{r.name}</span>
+                      </span>
+                      <span className="block text-[10px] text-surface-400 truncate">
+                        {t(lang, catKey(r.category))} · {formatDistance(routeDistance(r.points), lang)}
+                      </span>
                     </button>
                     <button
-                      onClick={() => void mutate((d) => ({ ...d, bookmarks: d.bookmarks.filter((x) => x.id !== b.id) }))}
-                      className="opacity-0 group-hover:opacity-100 text-surface-400 hover:text-red-500 transition-all p-1"
-                      aria-label={t(lang, 'deleteBookmark')}
+                      onClick={() => {
+                        setTool('none');
+                        setEditingRouteId(editingRouteId === r.id ? null : r.id);
+                      }}
+                      className={`p-1.5 hover:text-accent-500 ${editingRouteId === r.id ? 'text-accent-500' : 'text-surface-400'}`}
+                      aria-label={t(lang, 'editVertices')}
+                      title={t(lang, 'editVertices')}
                     >
+                      <Pencil size={12} />
+                    </button>
+                    <button onClick={() => removeItem('routes', r.id)} className="p-1.5 text-surface-400 hover:text-red-500" aria-label={t(lang, 'delete')}>
                       <Trash2 size={12} />
                     </button>
                   </li>
@@ -527,15 +1012,41 @@ export function GeoPage() {
             )}
           </section>
 
-          {/* Custom maps */}
-          {customMaps.length > 0 && (
+          {data.polygons.length > 0 && (
+            <section className="glass rounded-2xl p-4">
+              <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                <Pentagon size={15} className="text-accent-500" />
+                {t(lang, 'zones')} ({data.polygons.length})
+              </h3>
+              <ul className="space-y-1 max-h-56 overflow-y-auto scrollbar-thin">
+                {data.polygons.map((p) => (
+                  <li key={p.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1">
+                    <button
+                      onClick={() => p.points.length && mapRef.current?.fitBounds(L.latLngBounds(p.points), { padding: [30, 30] })}
+                      className="min-w-0 text-start text-xs px-3 py-2 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors"
+                    >
+                      <span className="block font-medium truncate">{p.name}</span>
+                      <span className="block text-[10px] text-surface-400 truncate">
+                        {t(lang, catKey(p.category))} · {formatArea(polygonAreaSqMeters(p.points), lang)}
+                      </span>
+                    </button>
+                    <button onClick={() => removeItem('polygons', p.id)} className="p-1.5 text-surface-400 hover:text-red-500" aria-label={t(lang, 'delete')}>
+                      <Trash2 size={12} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {data.customMaps.length > 0 && (
             <section className="glass rounded-2xl p-4">
               <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
                 <MapIcon size={15} className="text-accent-500" />
                 {t(lang, 'customMaps')}
               </h3>
               <ul className="space-y-1">
-                {customMaps.map((m) => (
+                {data.customMaps.map((m) => (
                   <li key={m.id}>
                     <button
                       onClick={() => void activateCustomMap(m)}
@@ -553,46 +1064,145 @@ export function GeoPage() {
         </div>
       </div>
 
-      {/* Bookmark modal */}
-      <Modal open={!!bookmarkModal} onClose={() => setBookmarkModal(null)} title={t(lang, 'addBookmark')} width="max-w-sm">
-        <input
-          autoFocus
-          value={bookmarkName}
-          onChange={(e) => setBookmarkName(e.target.value)}
-          placeholder={t(lang, 'mapName')}
-          className="w-full glass rounded-xl px-4 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
-          onKeyDown={(e) => e.key === 'Enter' && void addBookmark()}
-        />
-        {bookmarkModal && (
-          <p className="text-[11px] text-surface-400 mt-2">
-            {bookmarkModal.lat.toFixed(5)}, {bookmarkModal.lng.toFixed(5)}
-          </p>
+      {/* Marker modal (new or edit) */}
+      <Modal open={!!markerForm} onClose={() => setMarkerForm(null)} title={t(lang, markerForm?.id ? 'editMarker' : 'addBookmark')} width="max-w-md">
+        {markerForm && (
+          <div className="space-y-3">
+            <input
+              autoFocus
+              value={markerForm.name}
+              onChange={(e) => setMarkerForm({ ...markerForm, name: e.target.value })}
+              placeholder={t(lang, 'geoName')}
+              className={fieldCls}
+              onKeyDown={(e) => e.key === 'Enter' && void saveMarker()}
+            />
+            <textarea
+              value={markerForm.note}
+              onChange={(e) => setMarkerForm({ ...markerForm, note: e.target.value })}
+              placeholder={t(lang, 'geoNote')}
+              rows={2}
+              className={fieldCls}
+            />
+            <label className="block text-xs text-surface-400">
+              {t(lang, 'geoCategory')}
+              <select
+                value={markerForm.category}
+                onChange={(e) => {
+                  const c = e.target.value as GeoCategory;
+                  setMarkerForm({ ...markerForm, category: c, icon: CATEGORY_DEFAULTS[c].icon, color: CATEGORY_DEFAULTS[c].color });
+                }}
+                className={`${fieldCls} mt-1 text-surface-900 dark:text-surface-100`}
+              >
+                {GEO_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {t(lang, catKey(c))}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div>
+              <p className="text-xs text-surface-400 mb-1">{t(lang, 'geoIcon')}</p>
+              <div className="flex flex-wrap gap-1.5">
+                {MARKER_ICONS.map((ic) => (
+                  <button
+                    key={ic}
+                    onClick={() => setMarkerForm({ ...markerForm, icon: ic })}
+                    aria-label={ic}
+                    aria-pressed={markerForm.icon === ic}
+                    className={`p-1 rounded-full ${markerForm.icon === ic ? 'ring-2 ring-accent-500' : ''}`}
+                    dangerouslySetInnerHTML={{ __html: markerSvgHtml(ic, markerForm.color) }}
+                  />
+                ))}
+              </div>
+            </div>
+            <ColorRow lang={lang} value={markerForm.color} onChange={(c) => setMarkerForm({ ...markerForm, color: c })} />
+            <p className="text-[11px] text-surface-400" dir="ltr">
+              {formatDD(markerForm.lat, markerForm.lng)} · {formatDMS(markerForm.lat, markerForm.lng)}
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button onClick={() => setMarkerForm(null)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
+                {t(lang, 'cancel')}
+              </button>
+              <button
+                onClick={() => void saveMarker()}
+                disabled={!markerForm.name.trim()}
+                className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white disabled:opacity-50"
+              >
+                {t(lang, 'save')}
+              </button>
+            </div>
+          </div>
         )}
-        <div className="flex justify-end gap-2 mt-4">
-          <button onClick={() => setBookmarkModal(null)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
-            {t(lang, 'cancel')}
-          </button>
-          <button onClick={() => void addBookmark()} className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white">
-            {t(lang, 'addBookmark')}
-          </button>
-        </div>
       </Modal>
+
+      {/* Route / zone save modal */}
+      <Modal open={!!shapeForm} onClose={() => setShapeForm(null)} title={t(lang, shapeForm?.kind === 'zone' ? 'saveAsZone' : 'saveRoute')} width="max-w-md">
+        {shapeForm && (
+          <div className="space-y-3">
+            <input
+              autoFocus
+              value={shapeForm.name}
+              onChange={(e) => setShapeForm({ ...shapeForm, name: e.target.value })}
+              placeholder={t(lang, 'geoName')}
+              className={fieldCls}
+              onKeyDown={(e) => e.key === 'Enter' && void saveShape()}
+            />
+            <label className="block text-xs text-surface-400">
+              {t(lang, 'geoCategory')}
+              <select
+                value={shapeForm.category}
+                onChange={(e) => setShapeForm({ ...shapeForm, category: e.target.value as GeoCategory })}
+                className={`${fieldCls} mt-1 text-surface-900 dark:text-surface-100`}
+              >
+                {GEO_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {t(lang, catKey(c))}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {shapeForm.kind === 'route' && (
+              <div>
+                <p className="text-xs text-surface-400 mb-1">{t(lang, 'routeStyle')}</p>
+                <div className="flex gap-1.5">
+                  {(['solid', 'dashed', 'dotted'] as RouteLineStyle[]).map((s) => (
+                    <button
+                      key={s}
+                      onClick={() => setShapeForm({ ...shapeForm, style: s })}
+                      aria-pressed={shapeForm.style === s}
+                      className={`px-3 py-1.5 rounded-lg text-xs glass ${shapeForm.style === s ? 'text-accent-500 border-accent-500/40' : ''}`}
+                    >
+                      {t(lang, `style_${s}` as TranslationKey)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <ColorRow lang={lang} value={shapeForm.color} onChange={(c) => setShapeForm({ ...shapeForm, color: c })} />
+            <p className="text-[11px] text-surface-400">{hud}</p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button onClick={() => setShapeForm(null)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
+                {t(lang, 'cancel')}
+              </button>
+              <button
+                onClick={() => void saveShape()}
+                disabled={!shapeForm.name.trim()}
+                className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white disabled:opacity-50"
+              >
+                {t(lang, 'save')}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <OfflineMapsModal open={offlineOpen} onClose={() => setOfflineOpen(false)} onChanged={retryTiles} />
 
       {/* Custom map import modal */}
       <Modal open={mapImportOpen} onClose={() => setMapImportOpen(false)} title={t(lang, 'geoImportMap')} width="max-w-sm">
         <p className="text-xs text-surface-400 mb-3">{t(lang, 'customMapHint')}</p>
-        <input
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          onChange={(e) => setPendingMapFile(e.target.files?.[0] || null)}
-          className="w-full text-xs mb-3"
-        />
-        <input
-          value={mapName}
-          onChange={(e) => setMapName(e.target.value)}
-          placeholder={t(lang, 'mapName')}
-          className="w-full glass rounded-xl px-4 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
-        />
+        <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => setPendingMapFile(e.target.files?.[0] || null)} className="w-full text-xs mb-3" />
+        <input value={mapName} onChange={(e) => setMapName(e.target.value)} placeholder={t(lang, 'mapName')} className={fieldCls} />
         <div className="flex justify-end gap-2 mt-4">
           <button onClick={() => setMapImportOpen(false)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
             {t(lang, 'cancel')}
@@ -607,6 +1217,136 @@ export function GeoPage() {
         </div>
       </Modal>
     </div>
+  );
+}
+
+function ColorRow({ lang, value, onChange }: { lang: 'ar' | 'fr'; value: string; onChange: (c: string) => void }) {
+  return (
+    <div>
+      <p className="text-xs text-surface-400 mb-1">{t(lang, 'geoColor')}</p>
+      <div className="flex flex-wrap gap-2">
+        {GEO_COLORS.map((c) => (
+          <button
+            key={c}
+            onClick={() => onChange(c)}
+            aria-label={c}
+            aria-pressed={value === c}
+            className={`w-7 h-7 rounded-full border-2 ${value === c ? 'border-accent-500 ring-2 ring-accent-500/40' : 'border-transparent'}`}
+            style={{ background: c }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function OfflineMapsModal({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
+  const { data, showToast } = useApp();
+  const lang = data.language;
+  const [packs, setPacks] = useState<DownloadedPackMeta[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [progress, setProgress] = useState<PackDownloadProgress | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const estimates = useMemo(() => Object.fromEntries(OFFLINE_REGION_PACKS.map((p) => [p.id, estimatePackTileCount(p)])), []);
+
+  const refresh = useCallback(async () => {
+    setPacks((await getOfflineTileStats()).packs);
+  }, []);
+
+  useEffect(() => {
+    if (open) void refresh();
+  }, [open, refresh]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  async function download(id: string) {
+    const pack = OFFLINE_REGION_PACKS.find((p) => p.id === id);
+    if (!pack) return;
+    if (!navigator.onLine) {
+      showToast(t(lang, 'needOnline'));
+      return;
+    }
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setBusy(id);
+    setProgress({ completed: 0, total: estimates[id] ?? 0, failed: 0, bytes: 0 });
+    const res = await downloadOfflinePack(pack, setProgress, ac.signal);
+    setBusy(null);
+    setProgress(null);
+    abortRef.current = null;
+    if (!res.aborted) showToast(t(lang, res.ok ? 'downloadDone' : 'downloadFailed'));
+    await refresh();
+    onChanged();
+  }
+
+  async function remove(id: string) {
+    if (!window.confirm(t(lang, 'confirmDeleteItem'))) return;
+    await deleteOfflinePack(id);
+    await refresh();
+    onChanged();
+  }
+
+  const totalBytes = packs.reduce((s, p) => s + p.sizeBytes, 0);
+  const totalTiles = packs.reduce((s, p) => s + p.tileCount, 0);
+
+  return (
+    <Modal open={open} onClose={onClose} title={t(lang, 'offlineMaps')} width="max-w-lg">
+      <p className="text-xs text-surface-400 mb-2">{t(lang, 'offlineMapsHint')}</p>
+      <p data-testid="offline-usage" className="text-xs font-medium mb-4">
+        {t(lang, 'storageUsed')}: {formatByteSize(totalBytes)} · {totalTiles} {t(lang, 'tiles')}
+      </p>
+      <ul className="space-y-2">
+        {OFFLINE_REGION_PACKS.map((p) => {
+          const meta = packs.find((x) => x.packId === p.id);
+          const isBusy = busy === p.id;
+          return (
+            <li key={p.id} className="glass rounded-xl p-3">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 items-start">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">{lang === 'ar' ? p.nameAr : p.nameFr}</p>
+                  <p className="text-[11px] text-surface-400">{lang === 'ar' ? p.descAr : p.descFr}</p>
+                  <p className="text-[11px] text-surface-400 mt-0.5">
+                    {meta
+                      ? `${t(lang, 'downloaded')} · ${meta.tileCount} ${t(lang, 'tiles')} · ${formatByteSize(meta.sizeBytes)}`
+                      : `${t(lang, 'approxTiles')} ${estimates[p.id] ?? 0} ${t(lang, 'tiles')}`}
+                  </p>
+                </div>
+                <div className="flex gap-1 shrink-0">
+                  {isBusy ? (
+                    <button onClick={() => abortRef.current?.abort()} className="px-3 py-1.5 rounded-lg text-xs glass hover:text-red-500">
+                      {t(lang, 'cancel')}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => void download(p.id)}
+                      disabled={!!busy}
+                      className="px-3 py-1.5 rounded-lg text-xs bg-accent-600 hover:bg-accent-700 text-white disabled:opacity-50"
+                    >
+                      {t(lang, 'download')}
+                    </button>
+                  )}
+                  {meta && !isBusy && (
+                    <button onClick={() => void remove(p.id)} className="p-1.5 text-surface-400 hover:text-red-500" aria-label={t(lang, 'delete')}>
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+              </div>
+              {isBusy && progress && (
+                <div className="mt-2">
+                  <div className="h-1.5 rounded-full bg-surface-200 dark:bg-surface-800 overflow-hidden">
+                    <div className="h-full bg-accent-500 transition-all" style={{ width: `${progress.total ? (progress.completed / progress.total) * 100 : 0}%` }} />
+                  </div>
+                  <p className="text-[10px] text-surface-400 mt-1" dir="ltr">
+                    {progress.completed}/{progress.total} · {formatByteSize(progress.bytes)}
+                  </p>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Modal>
   );
 }
 
