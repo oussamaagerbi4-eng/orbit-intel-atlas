@@ -75,6 +75,9 @@ export interface MapBookmark {
   icon?: MarkerIconId;
   color?: string;
   updatedAt?: number;
+  /** Folder in the 3D workspace ("My Places" style). */
+  folderId?: string;
+  hidden?: boolean;
 }
 
 export interface GeoRoute {
@@ -87,6 +90,8 @@ export interface GeoRoute {
   points: Array<[number, number]>;
   createdAt: number;
   updatedAt: number;
+  folderId?: string;
+  hidden?: boolean;
 }
 
 export interface GeoPolygon {
@@ -98,6 +103,31 @@ export interface GeoPolygon {
   points: Array<[number, number]>;
   createdAt: number;
   updatedAt: number;
+  folderId?: string;
+  hidden?: boolean;
+}
+
+export interface GeoCircle {
+  id: string;
+  name: string;
+  description: string;
+  category: GeoCategory;
+  color: string;
+  /** [lat, lng] */
+  center: [number, number];
+  /** Radius in meters. */
+  radius: number;
+  createdAt: number;
+  updatedAt: number;
+  folderId?: string;
+  hidden?: boolean;
+}
+
+export interface GeoFolder {
+  id: string;
+  name: string;
+  hidden?: boolean;
+  createdAt: number;
 }
 
 export interface CustomMapRecord {
@@ -128,6 +158,8 @@ export interface AppData {
   bookmarks: MapBookmark[];
   routes: GeoRoute[];
   polygons: GeoPolygon[];
+  circles: GeoCircle[];
+  geoFolders: GeoFolder[];
   customMaps: CustomMapRecord[];
   geoSettings: GeoSettings;
   language: 'ar' | 'fr';
@@ -154,6 +186,8 @@ const DEFAULT_DATA: AppData = {
   bookmarks: [],
   routes: [],
   polygons: [],
+  circles: [],
+  geoFolders: [],
   customMaps: [],
   geoSettings: DEFAULT_GEO_SETTINGS,
   language: 'ar',
@@ -167,6 +201,8 @@ export async function loadAppData(): Promise<AppData> {
     ...stored,
     routes: Array.isArray(stored?.routes) ? stored.routes : [],
     polygons: Array.isArray(stored?.polygons) ? stored.polygons : [],
+    circles: Array.isArray(stored?.circles) ? stored.circles : [],
+    geoFolders: Array.isArray(stored?.geoFolders) ? stored.geoFolders : [],
     customMaps: Array.isArray(stored?.customMaps) ? stored.customMaps : [],
     geoSettings: {
       baseLayer: stored?.geoSettings?.baseLayer ?? DEFAULT_GEO_SETTINGS.baseLayer,

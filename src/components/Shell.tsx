@@ -6,6 +6,7 @@ import {
   FileText,
   Briefcase,
   Map,
+  Globe2,
   Settings,
   Sun,
   Moon,
@@ -26,6 +27,7 @@ const NAV: Array<{ id: PageId; icon: React.ElementType; key: TranslationKey }> =
   { id: 'reports', icon: FileText, key: 'reports' },
   { id: 'projects', icon: Briefcase, key: 'projects' },
   { id: 'geo', icon: Map, key: 'geo' },
+  { id: 'geo3d', icon: Globe2, key: 'geo3d' },
   { id: 'settings', icon: Settings, key: 'settings' },
 ];
 
