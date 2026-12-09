@@ -5,6 +5,7 @@ export type PageId =
   | "reports"
   | "projects"
   | "geo"
+  | "geo3d"
   | "settings";
 
 export const PAGE_PATHS = {
@@ -14,6 +15,7 @@ export const PAGE_PATHS = {
   reports: "/reports",
   projects: "/projects",
   geo: "/geo",
+  geo3d: "/geo3d",
   settings: "/settings",
 } as const satisfies Record<PageId, string>;
 

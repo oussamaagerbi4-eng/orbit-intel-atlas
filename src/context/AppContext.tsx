@@ -118,6 +118,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         bookmarks: [],
         routes: [],
         polygons: [],
+        circles: [],
+        geoFolders: [],
         customMaps: [],
         geoSettings: DEFAULT_GEO_SETTINGS,
         language: 'ar',
