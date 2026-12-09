@@ -1,6 +1,76 @@
 {
-  "capturedAt": "2026-12-09T23:02:16.854015+00:00",
+  "capturedAt": "2026-12-09T23:34:01.509208+00:00",
   "entries": [
+    {
+      "id": "41ddd5432a2c34ad759d521eba41f9bd9e6f760c",
+      "shortId": "41ddd54",
+      "date": "2026-12-10T00:33:37+01:00",
+      "subject": "Merge remote-tracking branch 'origin/main'",
+      "merge": true,
+      "files": [
+        "AGENTS.md",
+        "bun.lock",
+        "roadmap.md",
+        "scripts/export-change-history.py",
+        "src/components/Shell.tsx",
+        "src/lib/change-history.json",
+        "src/lib/changeHistory.ts",
+        "src/lib/i18n.ts",
+        "src/lib/pages.ts",
+        "src/routeTree.gen.ts",
+        "src/routes/geo3d.tsx",
+        "src/routes/history.tsx",
+        "src/screens/HistoryScreen.tsx",
+        "src/test/change-history.test.ts"
+      ]
+    },
+    {
+      "id": "1ff9e656593c016731f795aaf11ca9b3c2863340",
+      "shortId": "1ff9e65",
+      "date": "2026-12-10T00:30:37+01:00",
+      "subject": "fix: mobile menus and map navigation reliability",
+      "merge": false,
+      "files": [
+        "src/components/FileBrowser.tsx",
+        "src/components/Shell.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/file-actions-menu.test.tsx",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/shell-navigation.test.tsx"
+      ]
+    },
+    {
+      "id": "94fa9f4fdb1ae6ee7471486a7bf90a47df14b603",
+      "shortId": "94fa9f4",
+      "date": "2026-12-09T23:05:32Z",
+      "subject": "Sync lockfile with the existing storage-test dependency",
+      "merge": false,
+      "files": [
+        "bun.lock"
+      ]
+    },
+    {
+      "id": "12269560836db6d6d9f5aad0ce632064e28bf203",
+      "shortId": "1226956",
+      "date": "2026-12-09T23:05:20Z",
+      "subject": "Add offline saved-change history with dates, affected modules and files",
+      "merge": false,
+      "files": [
+        "AGENTS.md",
+        "roadmap.md",
+        "scripts/export-change-history.py",
+        "src/components/Shell.tsx",
+        "src/lib/change-history.json",
+        "src/lib/changeHistory.ts",
+        "src/lib/i18n.ts",
+        "src/lib/pages.ts",
+        "src/routeTree.gen.ts",
+        "src/routes/geo3d.tsx",
+        "src/routes/history.tsx",
+        "src/screens/HistoryScreen.tsx",
+        "src/test/change-history.test.ts"
+      ]
+    },
     {
       "id": "965cb49ca31e2b3f631e6057f546f9a9019bc917",
       "shortId": "965cb49",
