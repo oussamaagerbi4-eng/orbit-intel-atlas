@@ -3,6 +3,7 @@ import type { Lang } from "@/lib/i18n";
 import { t } from "@/lib/i18n";
 import { formatDistance } from "@/lib/geo";
 import { profileStats, type ProfileSample } from "@/lib/elevation";
+import type { DistanceUnitPreference } from "@/lib/dataStore";
 
 const W = 320;
 const H = 120;
@@ -13,10 +14,12 @@ export function ElevationProfile({
   lang,
   samples,
   onHover,
+  distanceUnit = "auto",
 }: {
   lang: Lang;
   samples: ProfileSample[];
   onHover: (s: ProfileSample | null) => void;
+  distanceUnit?: DistanceUnitPreference;
 }) {
   const [active, setActive] = useState<number | null>(null);
   const known = useMemo(() => samples.filter((s) => s.ele !== null), [samples]);
@@ -55,7 +58,7 @@ export function ElevationProfile({
     <div data-testid="elevation-profile" dir="ltr">
       <div className="grid grid-cols-5 gap-1 text-center mb-2" dir={lang === "ar" ? "rtl" : "ltr"}>
         {[
-          [t(lang, "g3Length"), formatDistance(stats.length, lang)],
+          [t(lang, "g3Length"), formatDistance(stats.length, lang, distanceUnit)],
           [t(lang, "g3Min"), m(stats.min)],
           [t(lang, "g3Max"), m(stats.max)],
           [t(lang, "g3Gain"), `+${Math.round(stats.gain)}`],
@@ -134,7 +137,7 @@ export function ElevationProfile({
               fontWeight="600"
               fill="#f59e0b"
             >
-              {`${Math.round(cur.ele)} m · ${formatDistance(cur.dist, lang)}`}
+              {`${Math.round(cur.ele)} m · ${formatDistance(cur.dist, lang, distanceUnit)}`}
             </text>
           </g>
         )}

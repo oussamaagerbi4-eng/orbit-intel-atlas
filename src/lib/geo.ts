@@ -1,4 +1,4 @@
-import type { GeoCategory, MarkerIconId } from './dataStore';
+import type { AreaUnitPreference, DistanceUnitPreference, GeoCategory, MarkerIconId } from './dataStore';
 import type { Lang } from './i18n';
 
 /** Tunisia's extent as [[south, west], [north, east]]; the map opens fitted to it. */
@@ -212,24 +212,49 @@ export function polygonAreaSqMeters(points: Array<[number, number]>): number {
   return Math.abs((total * EARTH_RADIUS_M * EARTH_RADIUS_M) / 2);
 }
 
-export function formatDistance(meters: number, lang: Lang): string {
+export function formatDistance(meters: number, lang: Lang, unit: DistanceUnitPreference = 'auto'): string {
+  const mLabel = lang === 'ar' ? 'م' : 'm';
+  const kmLabel = lang === 'ar' ? 'كم' : 'km';
+  if (unit === 'm') {
+    return `${Math.round(meters)} ${mLabel}`;
+  }
+  if (unit === 'km') {
+    const km = meters / 1000;
+    const decimals = km >= 100 ? 1 : 2;
+    return `${km.toFixed(decimals)} ${kmLabel}`;
+  }
+  // "auto" (and any invalid value): magnitude-based, unchanged behaviour.
   if (meters < 1000) {
-    return `${Math.round(meters)} ${lang === 'ar' ? 'م' : 'm'}`;
+    return `${Math.round(meters)} ${mLabel}`;
   }
   const km = meters / 1000;
   const decimals = km >= 100 ? 1 : 2;
-  return `${km.toFixed(decimals)} ${lang === 'ar' ? 'كم' : 'km'}`;
+  return `${km.toFixed(decimals)} ${kmLabel}`;
 }
 
-export function formatArea(sqMeters: number, lang: Lang): string {
+export function formatArea(sqMeters: number, lang: Lang, unit: AreaUnitPreference = 'auto'): string {
+  const m2Label = lang === 'ar' ? 'م²' : 'm²';
+  const haLabel = lang === 'ar' ? 'هكتار' : 'ha';
+  const km2Label = lang === 'ar' ? 'كم²' : 'km²';
+  if (unit === 'm2') {
+    return `${Math.round(sqMeters)} ${m2Label}`;
+  }
+  if (unit === 'ha') {
+    return `${(sqMeters / 10_000).toFixed(2)} ${haLabel}`;
+  }
+  if (unit === 'km2') {
+    const sqKm = sqMeters / 1_000_000;
+    return `${sqKm.toFixed(sqKm >= 100 ? 1 : 2)} ${km2Label}`;
+  }
+  // "auto" (and any invalid value): magnitude-based, unchanged behaviour.
   if (sqMeters < 10_000) {
-    return `${Math.round(sqMeters)} ${lang === 'ar' ? 'م²' : 'm²'}`;
+    return `${Math.round(sqMeters)} ${m2Label}`;
   }
   if (sqMeters < 1_000_000) {
-    return `${(sqMeters / 10_000).toFixed(2)} ${lang === 'ar' ? 'هكتار' : 'ha'}`;
+    return `${(sqMeters / 10_000).toFixed(2)} ${haLabel}`;
   }
   const sqKm = sqMeters / 1_000_000;
-  return `${sqKm.toFixed(sqKm >= 100 ? 1 : 2)} ${lang === 'ar' ? 'كم²' : 'km²'}`;
+  return `${sqKm.toFixed(sqKm >= 100 ? 1 : 2)} ${km2Label}`;
 }
 
 // ---------------------------------------------------------------------------

@@ -397,6 +397,24 @@ describe("Geo3D Round 2: camera, coordinates, points", () => {
     expect(map.opts.zoom).toBe(19);
   });
 
+  it("measurement unit selectors persist distance and area preferences independently", async () => {
+    await renderReady();
+    fireEvent.click(screen.getAllByText(t("ar", "layers"))[0]!);
+
+    const distanceSelect = await screen.findByLabelText(t("ar", "distanceUnit"));
+    const areaSelect = await screen.findByLabelText(t("ar", "areaUnit"));
+    expect(distanceSelect).toHaveValue("auto");
+    expect(areaSelect).toHaveValue("auto");
+
+    fireEvent.change(distanceSelect, { target: { value: "km" } });
+    await waitFor(() => expect(ctx.data.geoSettings.distanceUnit).toBe("km"));
+    expect(ctx.data.geoSettings.areaUnit).toBe("auto");
+
+    fireEvent.change(areaSelect, { target: { value: "ha" } });
+    await waitFor(() => expect(ctx.data.geoSettings.areaUnit).toBe("ha"));
+    expect(ctx.data.geoSettings.distanceUnit).toBe("km");
+  });
+
   it("persists camera position/zoom on moveend", async () => {
     const map = await renderReady();
     map.center = [11.1234567, 37.7654321];

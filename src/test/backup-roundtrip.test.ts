@@ -206,3 +206,44 @@ describe("saved Geo3D camera loading", () => {
     expect(data.geoSettings.baseLayer).toBe("standard");
   });
 });
+
+describe("saved measurement unit preferences loading", () => {
+  it("preserves valid distance/area preferences", async () => {
+    await putData("appData", {
+      geoSettings: { distanceUnit: "km", areaUnit: "ha" },
+    });
+    const data = await loadAppData();
+    expect(data.geoSettings.distanceUnit).toBe("km");
+    expect(data.geoSettings.areaUnit).toBe("ha");
+  });
+
+  it("records without unit fields (old installs/backups) default to auto", async () => {
+    await putData("appData", { language: "fr", theme: "light" });
+    const data = await loadAppData();
+    expect(data.geoSettings.distanceUnit).toBe("auto");
+    expect(data.geoSettings.areaUnit).toBe("auto");
+  });
+
+  it("invalid preference values safely default to auto (independently per field)", async () => {
+    await putData("appData", {
+      geoSettings: { distanceUnit: "yards", areaUnit: "km2" },
+    });
+    const data = await loadAppData();
+    expect(data.geoSettings.distanceUnit).toBe("auto");
+    expect(data.geoSettings.areaUnit).toBe("km2");
+
+    await putData("appData", {
+      geoSettings: { distanceUnit: "m", areaUnit: 42 },
+    });
+    const data2 = await loadAppData();
+    expect(data2.geoSettings.distanceUnit).toBe("m");
+    expect(data2.geoSettings.areaUnit).toBe("auto");
+
+    await putData("appData", {
+      geoSettings: { distanceUnit: null, areaUnit: "KM2" },
+    });
+    const data3 = await loadAppData();
+    expect(data3.geoSettings.distanceUnit).toBe("auto");
+    expect(data3.geoSettings.areaUnit).toBe("auto");
+  });
+});

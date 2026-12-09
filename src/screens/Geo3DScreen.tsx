@@ -90,6 +90,7 @@ import {
   type RouteLineStyle,
 } from "@/lib/dataStore";
 import { ElevationProfile } from "@/components/ElevationProfile";
+import { MeasurementUnitSettings } from "@/components/MeasurementUnitSettings";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { TranslationKey } from "@/lib/i18n";
 
@@ -355,6 +356,8 @@ export function Geo3DPage() {
   const { data, mutate, showToast, ready } = useApp();
   const lang = data.language;
   const settings = data.geoSettings;
+  const distanceUnit = settings.distanceUnit ?? "auto";
+  const areaUnit = settings.areaUnit ?? "auto";
   const vis = settings.visibility;
   const folders = data.geoFolders;
 
@@ -978,9 +981,9 @@ export function Geo3DPage() {
       endDrawing();
       selectFeature({ kind: "zone", id: z.id });
     } else if (tool === "measure" && cleaned.length >= 2) {
-      const parts = [`${t(lang, "distance")}: ${formatDistance(routeDistance(cleaned), lang)}`];
+      const parts = [`${t(lang, "distance")}: ${formatDistance(routeDistance(cleaned), lang, distanceUnit)}`];
       if (cleaned.length >= 3)
-        parts.push(`${t(lang, "area")}: ${formatArea(polygonAreaSqMeters(cleaned), lang)}`);
+        parts.push(`${t(lang, "area")}: ${formatArea(polygonAreaSqMeters(cleaned), lang, areaUnit)}`);
       showToast(parts.join(" · "));
       endDrawing();
     }
@@ -1448,17 +1451,17 @@ export function Geo3DPage() {
     if (tool === "circle") {
       if (!circleCenter) return t(lang, "g3CircleHint");
       const r = circleEdge ? haversineDistance(circleCenter, circleEdge) : 0;
-      return `${t(lang, "g3Radius")}: ${Math.round(r)} · ${t(lang, "area")}: ${formatArea(circleArea(r), lang)}`;
+      return `${t(lang, "g3Radius")}: ${Math.round(r)} · ${t(lang, "area")}: ${formatArea(circleArea(r), lang, areaUnit)}`;
     }
     if (tool === "none" || tool === "marker") return null;
     if (draft.length === 0) return t(lang, "g3DrawHint");
-    const parts = [`${t(lang, "distance")}: ${formatDistance(routeDistance(draft), lang)}`];
+    const parts = [`${t(lang, "distance")}: ${formatDistance(routeDistance(draft), lang, distanceUnit)}`];
     if (draft.length >= 3 && (tool === "zone" || tool === "measure")) {
-      parts.push(`${t(lang, "area")}: ${formatArea(polygonAreaSqMeters(draft), lang)}`);
-      parts.push(`${t(lang, "perimeter")}: ${formatDistance(polygonPerimeter(draft), lang)}`);
+      parts.push(`${t(lang, "area")}: ${formatArea(polygonAreaSqMeters(draft), lang, areaUnit)}`);
+      parts.push(`${t(lang, "perimeter")}: ${formatDistance(polygonPerimeter(draft), lang, distanceUnit)}`);
     }
     return parts.join(" · ");
-  }, [tool, draft, circleCenter, circleEdge, lang]);
+  }, [tool, draft, circleCenter, circleEdge, lang, distanceUnit, areaUnit]);
 
   const tools: Array<{ id: Tool; icon: React.ElementType; label: TranslationKey }> = [
     { id: "marker", icon: MapPin, label: "g3Marker" },
@@ -1705,19 +1708,19 @@ export function Geo3DPage() {
           )}
           {selected.kind === "route" && (
             <p>
-              {t(lang, "distance")}: {formatDistance(routeDistance(pts), lang)}
+              {t(lang, "distance")}: {formatDistance(routeDistance(pts), lang, distanceUnit)}
             </p>
           )}
           {selected.kind === "zone" && (
             <p>
-              {t(lang, "area")}: {formatArea(polygonAreaSqMeters(pts), lang)} ·{" "}
-              {t(lang, "perimeter")}: {formatDistance(polygonPerimeter(pts), lang)}
+              {t(lang, "area")}: {formatArea(polygonAreaSqMeters(pts), lang, areaUnit)} ·{" "}
+              {t(lang, "perimeter")}: {formatDistance(polygonPerimeter(pts), lang, distanceUnit)}
             </p>
           )}
           {selected.kind === "circle" && (
             <>
               <p>
-                {t(lang, "area")}: {formatArea(circleArea(it.radius), lang)}
+                {t(lang, "area")}: {formatArea(circleArea(it.radius), lang, areaUnit)}
               </p>
               <p dir="ltr">{formatDD(it.center[0], it.center[1])}</p>
             </>
@@ -1829,7 +1832,7 @@ export function Geo3DPage() {
         )}
         {Array.isArray(profile) && (
           <div ref={profileBoxRef}>
-            <ElevationProfile lang={lang} samples={profile} onHover={setHoverSample} />
+            <ElevationProfile lang={lang} samples={profile} onHover={setHoverSample} distanceUnit={distanceUnit} />
           </div>
         )}
       </div>
@@ -2159,6 +2162,17 @@ export function Geo3DPage() {
                       </button>
                     ))}
                   </div>
+                  <MeasurementUnitSettings
+                    lang={lang}
+                    distanceUnit={distanceUnit}
+                    areaUnit={areaUnit}
+                    onDistanceChange={(v) =>
+                      void mutate((d) => ({ ...d, geoSettings: { ...d.geoSettings, distanceUnit: v } }))
+                    }
+                    onAreaChange={(v) =>
+                      void mutate((d) => ({ ...d, geoSettings: { ...d.geoSettings, areaUnit: v } }))
+                    }
+                  />
                   <p className="text-[10px] text-surface-400">{t(lang, "g3BoundariesSource")}</p>
                   <div className="space-y-2 border-t border-surface-200/40 dark:border-surface-700/40 pt-3">
                     <p className="text-xs font-semibold text-surface-400">{t(lang, "offlineMaps")}</p>
@@ -2424,7 +2438,7 @@ export function Geo3DPage() {
                   {profile === "loading" ? (
                     <p className="text-xs text-surface-400">{t(lang, "g3ProfileLoading")}</p>
                   ) : (
-                    <ElevationProfile lang={lang} samples={profile} onHover={setHoverSample} />
+                    <ElevationProfile lang={lang} samples={profile} onHover={setHoverSample} distanceUnit={distanceUnit} />
                   )}
                 </div>
               )}

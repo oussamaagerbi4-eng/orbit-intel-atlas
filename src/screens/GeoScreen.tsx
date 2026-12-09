@@ -37,6 +37,7 @@ import {
 } from '@/lib/dataStore';
 import { importFile, retrieveFileBlob } from '@/lib/fileService';
 import { Modal } from '@/components/Modal';
+import { MeasurementUnitSettings } from '@/components/MeasurementUnitSettings';
 import {
   TUNISIA_BOUNDS,
   TUNISIA_CENTER,
@@ -371,13 +372,13 @@ export function GeoPage() {
         bubblingMouseEvents: false,
         ...(dash ? { dashArray: dash } : {}),
       })
-        .bindTooltip(`${escapeHtml(r.name)} — ${formatDistance(routeDistance(r.points), lang)}`, { sticky: true })
+        .bindTooltip(`${escapeHtml(r.name)} — ${formatDistance(routeDistance(r.points), lang, settings.distanceUnit)}`, { sticky: true })
         .on('click', () => {
           if (toolRef.current === 'none') setEditingRouteId(r.id);
         })
         .addTo(g);
     }
-  }, [data.routes, vis.routes, editingRouteId, lang, mapReady]);
+  }, [data.routes, vis.routes, editingRouteId, lang, mapReady, settings.distanceUnit]);
 
   // Vertex editing for the selected route
   useEffect(() => {
@@ -421,10 +422,10 @@ export function GeoPage() {
     if (!vis.polygons) return;
     for (const p of data.polygons) {
       L.polygon(p.points, { color: p.color, weight: 2, fillOpacity: 0.15, bubblingMouseEvents: false })
-        .bindTooltip(`${escapeHtml(p.name)} — ${formatArea(polygonAreaSqMeters(p.points), lang)}`, { sticky: true })
+        .bindTooltip(`${escapeHtml(p.name)} — ${formatArea(polygonAreaSqMeters(p.points), lang, settings.areaUnit)}`, { sticky: true })
         .addTo(g);
     }
-  }, [data.polygons, vis.polygons, lang, mapReady]);
+  }, [data.polygons, vis.polygons, lang, mapReady, settings.areaUnit]);
 
   // Offline Tunisia overlay: border, main corridors, governorate seats
   useEffect(() => {
@@ -690,8 +691,8 @@ export function GeoPage() {
   const draftLen = routeDistance(draft);
   const hud =
     tool === 'area'
-      ? `${t(lang, 'area')}: ${formatArea(draft.length > 2 ? polygonAreaSqMeters(draft) : 0, lang)} · ${t(lang, 'perimeter')}: ${formatDistance(draft.length > 2 ? polygonPerimeter(draft) : draftLen, lang)}`
-      : `${t(lang, 'distance')}: ${formatDistance(draftLen, lang)}`;
+      ? `${t(lang, 'area')}: ${formatArea(draft.length > 2 ? polygonAreaSqMeters(draft) : 0, lang, settings.areaUnit)} · ${t(lang, 'perimeter')}: ${formatDistance(draft.length > 2 ? polygonPerimeter(draft) : draftLen, lang, settings.distanceUnit)}`
+      : `${t(lang, 'distance')}: ${formatDistance(draftLen, lang, settings.distanceUnit)}`;
   const lastPoint = draft[draft.length - 1];
 
   const visRows: Array<[keyof GeoLayerVisibility, TranslationKey]> = [
@@ -897,6 +898,17 @@ export function GeoPage() {
                 </li>
               ))}
             </ul>
+            <MeasurementUnitSettings
+              lang={lang}
+              distanceUnit={settings.distanceUnit ?? 'auto'}
+              areaUnit={settings.areaUnit ?? 'auto'}
+              onDistanceChange={(v) =>
+                void mutate((d) => ({ ...d, geoSettings: { ...d.geoSettings, distanceUnit: v } }))
+              }
+              onAreaChange={(v) =>
+                void mutate((d) => ({ ...d, geoSettings: { ...d.geoSettings, areaUnit: v } }))
+              }
+            />
             <div className="grid grid-cols-2 gap-2 mt-3">
               <button onClick={() => kmlInputRef.current?.click()} className={`${chipCls} justify-center`}>
                 <FileUp size={13} />
@@ -992,7 +1004,7 @@ export function GeoPage() {
                         <span className="truncate">{r.name}</span>
                       </span>
                       <span className="block text-[10px] text-surface-400 truncate">
-                        {t(lang, catKey(r.category))} · {formatDistance(routeDistance(r.points), lang)}
+                        {t(lang, catKey(r.category))} · {formatDistance(routeDistance(r.points), lang, settings.distanceUnit)}
                       </span>
                     </button>
                     <button
@@ -1030,7 +1042,7 @@ export function GeoPage() {
                     >
                       <span className="block font-medium truncate">{p.name}</span>
                       <span className="block text-[10px] text-surface-400 truncate">
-                        {t(lang, catKey(p.category))} · {formatArea(polygonAreaSqMeters(p.points), lang)}
+                        {t(lang, catKey(p.category))} · {formatArea(polygonAreaSqMeters(p.points), lang, settings.areaUnit)}
                       </span>
                     </button>
                     <button onClick={() => removeItem('polygons', p.id)} className="p-1.5 text-surface-400 hover:text-red-500" aria-label={t(lang, 'delete')}>

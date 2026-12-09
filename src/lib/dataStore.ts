@@ -157,10 +157,17 @@ export interface GeoCamera {
   bearing?: number;
 }
 
+/** User measurement-unit preferences. "auto" keeps the magnitude-based defaults. */
+export type DistanceUnitPreference = 'auto' | 'm' | 'km';
+export type AreaUnitPreference = 'auto' | 'm2' | 'ha' | 'km2';
+
 export interface GeoSettings {
   baseLayer: MapBaseLayer;
   visibility: GeoLayerVisibility;
   camera?: GeoCamera | undefined;
+  /** Optional/additive: older records without these load as "auto". */
+  distanceUnit?: DistanceUnitPreference | undefined;
+  areaUnit?: AreaUnitPreference | undefined;
 }
 
 export interface AppData {
@@ -182,6 +189,8 @@ const APP_KEY = 'appData';
 
 export const DEFAULT_GEO_SETTINGS: GeoSettings = {
   baseLayer: 'standard',
+  distanceUnit: 'auto',
+  areaUnit: 'auto',
   visibility: {
     markers: true,
     routes: true,
@@ -231,6 +240,14 @@ function validCamera(cam: GeoCamera | undefined): GeoCamera | undefined {
   return out;
 }
 
+function validDistanceUnit(v: unknown): DistanceUnitPreference {
+  return v === 'm' || v === 'km' ? v : 'auto';
+}
+
+function validAreaUnit(v: unknown): AreaUnitPreference {
+  return v === 'm2' || v === 'ha' || v === 'km2' ? v : 'auto';
+}
+
 export async function loadAppData(): Promise<AppData> {
   const stored = await getData<Partial<AppData>>(APP_KEY);
   return {
@@ -250,6 +267,10 @@ export async function loadAppData(): Promise<AppData> {
       // Camera is optional and self-validating: older records/backups have
       // none, malformed values fall back to the default view.
       camera: validCamera(stored?.geoSettings?.camera),
+      // Unit preferences are additive: missing/invalid values (older records
+      // or backups) safely default to "auto".
+      distanceUnit: validDistanceUnit(stored?.geoSettings?.distanceUnit),
+      areaUnit: validAreaUnit(stored?.geoSettings?.areaUnit),
     },
   };
 }
