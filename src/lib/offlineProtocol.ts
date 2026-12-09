@@ -1,0 +1,108 @@
+import { TERRARIUM_URL } from './elevation';
+import {
+  OFFLINE_STANDARD_TILE_URL,
+  cacheTileBlob,
+  getCachedTileBlob,
+  type OfflineTileLayer,
+} from './offlineTiles';
+
+/**
+ * MapLibre custom tile protocol (`tiu-tile://{layer}/{z}/{x}/{y}`) backing
+ * Geo3D's standard and DEM sources:
+ * - cache hit  → served from the persistent offline tile store (works offline,
+ *   including downloaded Tunisia packs and previously viewed tiles)
+ * - cache miss → fetched from the online tile service and cached for later
+ * - offline + miss → transparent tile for raster layers; an error for DEM
+ *   tiles (a blank DEM would decode to extreme elevations and spike terrain)
+ *
+ * Online services remain the fallback, never a silent assumption: tiles are
+ * only “offline” when they are actually in the local store.
+ */
+
+export const OFFLINE_PROTOCOL = 'tiu-tile';
+
+const REMOTE_TEMPLATES: Record<OfflineTileLayer, string> = {
+  standard: OFFLINE_STANDARD_TILE_URL,
+  aerial: '',
+  terrain: '',
+  dem: TERRARIUM_URL,
+};
+
+// 1×1 transparent PNG returned for raster tiles that are unavailable offline.
+const TRANSPARENT_PNG = (() => {
+  const bin = atob(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+  );
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+})();
+
+export function offlineTileUrl(layer: OfflineTileLayer, z: number, x: number, y: number): string {
+  return `${OFFLINE_PROTOCOL}://${layer}/${z}/${x}/${y}`;
+}
+
+/** MapLibre tile URL template for a layer, e.g. `tiu-tile://standard/{z}/{x}/{y}`. */
+export function offlineTileTemplate(layer: OfflineTileLayer): string {
+  return `${OFFLINE_PROTOCOL}://${layer}/{z}/{x}/{y}`;
+}
+
+function parseTileUrl(url: string): { layer: OfflineTileLayer; z: number; x: number; y: number } | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  const layer = parsed.hostname as OfflineTileLayer;
+  if (layer !== 'standard' && layer !== 'dem') return null;
+  const parts = parsed.pathname.split('/').filter(Boolean).map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isInteger(n))) return null;
+  const [z, x, y] = parts as [number, number, number];
+  if (z < 0 || z > 22 || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return null;
+  return { layer, z, x, y };
+}
+
+export async function handleOfflineTileRequest(
+  url: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<Response> {
+  const tile = parseTileUrl(url);
+  if (!tile) return new Response(null, { status: 404 });
+  const { layer, z, x, y } = tile;
+
+  const cached = await getCachedTileBlob(layer, z, x, y).catch(() => null);
+  if (cached) {
+    return new Response(cached, {
+      headers: { 'Content-Type': cached.type || 'image/png' },
+    });
+  }
+
+  try {
+    const remote = REMOTE_TEMPLATES[layer]
+      .replace('{z}', String(z))
+      .replace('{x}', String(x))
+      .replace('{y}', String(y));
+    const res = await fetchFn(remote);
+    if (!res.ok) throw new Error(`tile fetch failed: ${res.status}`);
+    const blob = await res.blob();
+    // Best-effort runtime caching: failures must never break map display.
+    await cacheTileBlob(layer, z, x, y, blob).catch(() => undefined);
+    return new Response(blob, {
+      headers: { 'Content-Type': blob.type || 'image/png' },
+    });
+  } catch {
+    if (layer === 'dem') return new Response(null, { status: 404 });
+    return new Response(TRANSPARENT_PNG, { headers: { 'Content-Type': 'image/png' } });
+  }
+}
+
+let registered = false;
+
+export function registerOfflineTileProtocol(
+  addProtocol: (name: string, fn: (params: { url: string }) => Promise<Response>) => void,
+): void {
+  if (registered) return;
+  registered = true;
+  addProtocol(OFFLINE_PROTOCOL, ({ url }) => handleOfflineTileRequest(url));
+}

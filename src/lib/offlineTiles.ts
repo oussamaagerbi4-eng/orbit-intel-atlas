@@ -1,6 +1,9 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { MapBaseLayer } from './dataStore';
 
+/** Tile layers kept in the offline store: map base layers plus raw DEM tiles. */
+export type OfflineTileLayer = MapBaseLayer | 'dem';
+
 /**
  * Genuine offline map tile store in a dedicated IndexedDB database (`tiu-offline-tiles`).
  * Kept separate from `tiu-db` so existing user files/data are untouched and JSON backups stay fast.
@@ -19,23 +22,28 @@ export interface OfflineRegionPack {
   bounds: [[number, number], [number, number]]; // [[south, west], [north, east]]
   minZoom: number;
   maxZoom: number;
-  layer: 'standard';
+  layer: OfflineTileLayer;
 }
 
 export interface DownloadedPackMeta {
   packId: string;
-  layer: MapBaseLayer;
+  layer: OfflineTileLayer;
   tileCount: number;
   sizeBytes: number;
   downloadedAt: number;
   minZoom: number;
   maxZoom: number;
+  /**
+   * False for a cancelled/failed download that saved only some tiles.
+   * Absent on metas written before this field existed (those are complete).
+   */
+  complete?: boolean | undefined;
 }
 
 interface TileRecord {
   key: string; // `${layer}/${z}/${x}/${y}`
   packId: string;
-  layer: MapBaseLayer;
+  layer: OfflineTileLayer;
   z: number;
   x: number;
   y: number;
@@ -80,6 +88,13 @@ function getTileDB(): Promise<IDBPDatabase<OfflineTileDB>> {
 
 /** Standard OpenStreetMap tile URL template (respects © OpenStreetMap contributors attribution). */
 export const OFFLINE_STANDARD_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+/** Terrarium DEM tile template (same source the 3D terrain/elevation profiles use). */
+export const OFFLINE_DEM_TILE_URL =
+  'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+
+/** Rough average DEM tile size used only to display pre-download size estimates. */
+export const DEM_AVG_TILE_BYTES = 48 * 1024;
 
 /**
  * Tunisia offline packs — sized responsibly for browser/Android IndexedDB storage and
@@ -148,7 +163,80 @@ export const OFFLINE_REGION_PACKS: OfflineRegionPack[] = [
   },
 ];
 
-export function tileKey(layer: MapBaseLayer, z: number, x: number, y: number): string {
+
+/**
+ * DEM (terrain/elevation) region packs in the same tile store, keyed by
+ * layer 'dem'. Zoom ranges are shallower than the street packs — elevation
+ * stays useful at Z9–Z11 while sizes remain modest on Android storage.
+ */
+export const DEM_REGION_PACKS: OfflineRegionPack[] = [
+  {
+    id: 'dem-tn-overview',
+    countryCode: 'TN',
+    nameAr: 'تونس — التضاريس (شامل)',
+    nameFr: 'Tunisie — Relief (national)',
+    descAr: 'بيانات الارتفاع لكامل البلاد (تكبير Z6–Z9)',
+    descFr: 'Données d’altitude du pays entier (zoom Z6–Z9)',
+    bounds: [[30.23, 7.52], [37.55, 11.6]],
+    minZoom: 6,
+    maxZoom: 9,
+    layer: 'dem',
+  },
+  {
+    id: 'dem-tn-grand-tunis',
+    countryCode: 'TN',
+    nameAr: 'تونس الكبرى — التضاريس',
+    nameFr: 'Grand Tunis — Relief',
+    descAr: 'بيانات الارتفاع حول العاصمة (تكبير Z9–Z11)',
+    descFr: 'Données d’altitude autour de la capitale (zoom Z9–Z11)',
+    bounds: [[36.66, 9.98], [36.96, 10.38]],
+    minZoom: 9,
+    maxZoom: 11,
+    layer: 'dem',
+  },
+  {
+    id: 'dem-tn-north',
+    countryCode: 'TN',
+    nameAr: 'الشمال — التضاريس',
+    nameFr: 'Nord — Relief',
+    descAr: 'بيانات الارتفاع للشمال والوطن القبلي (تكبير Z9–Z11)',
+    descFr: 'Données d’altitude du Nord et du Cap Bon (zoom Z9–Z11)',
+    bounds: [[36.25, 8.6], [37.38, 11.15]],
+    minZoom: 9,
+    maxZoom: 11,
+    layer: 'dem',
+  },
+  {
+    id: 'dem-tn-sahel-sfax',
+    countryCode: 'TN',
+    nameAr: 'الساحل وصفاقس — التضاريس',
+    nameFr: 'Sahel & Sfax — Relief',
+    descAr: 'بيانات الارتفاع للساحل وصفاقس والقيروان (تكبير Z9–Z11)',
+    descFr: 'Données d’altitude du Sahel, Sfax et Kairouan (zoom Z9–Z11)',
+    bounds: [[34.55, 9.9], [36.1, 11.25]],
+    minZoom: 9,
+    maxZoom: 11,
+    layer: 'dem',
+  },
+  {
+    id: 'dem-tn-south',
+    countryCode: 'TN',
+    nameAr: 'الجنوب — التضاريس',
+    nameFr: 'Sud — Relief',
+    descAr: 'بيانات الارتفاع للجنوب التونسي (تكبير Z9–Z10)',
+    descFr: 'Données d’altitude du Sud tunisien (zoom Z9–Z10)',
+    bounds: [[32.1, 7.6], [34.5, 11.55]],
+    minZoom: 9,
+    maxZoom: 10,
+    layer: 'dem',
+  },
+];
+
+export function estimateDemPackBytes(pack: OfflineRegionPack): number {
+  return estimatePackTileCount(pack) * DEM_AVG_TILE_BYTES;
+}
+
+export function tileKey(layer: OfflineTileLayer, z: number, x: number, y: number): string {
   return `${layer}/${z}/${x}/${y}`;
 }
 
@@ -191,7 +279,7 @@ export function estimatePackTileCount(pack: OfflineRegionPack): number {
 }
 
 export async function getCachedTileBlob(
-  layer: MapBaseLayer,
+  layer: OfflineTileLayer,
   z: number,
   x: number,
   y: number
@@ -203,6 +291,33 @@ export async function getCachedTileBlob(
   } catch {
     return null;
   }
+}
+
+/**
+ * Stores a tile fetched at runtime (viewed-area caching) outside any
+ * region pack, so it stays available offline afterwards. `packId` defaults
+ * to '_runtime'; runtime tiles are never deleted by pack deletion.
+ */
+export async function cacheTileBlob(
+  layer: OfflineTileLayer,
+  z: number,
+  x: number,
+  y: number,
+  blob: Blob,
+  packId = '_runtime',
+): Promise<void> {
+  const db = await getTileDB();
+  await db.put('tiles', {
+    key: tileKey(layer, z, x, y),
+    packId,
+    layer,
+    z,
+    x,
+    y,
+    blob,
+    size: blob.size,
+    storedAt: Date.now(),
+  });
 }
 
 export async function listDownloadedPacks(): Promise<DownloadedPackMeta[]> {
@@ -225,13 +340,89 @@ export async function getOfflineTileStats(): Promise<{ totalTiles: number; total
   return { totalTiles, totalBytes, packs };
 }
 
+export interface OfflineStorageStats {
+  totalTiles: number;
+  totalBytes: number;
+  /** Tiles cached at runtime (viewed areas) — never owned by a pack. */
+  runtime: { tiles: number; bytes: number };
+  layers: Partial<Record<OfflineTileLayer, { tiles: number; bytes: number }>>;
+  packs: DownloadedPackMeta[];
+}
+
+/** Per-layer and runtime storage totals, without loading tile blobs into memory. */
+export async function getOfflineStorageStats(): Promise<OfflineStorageStats> {
+  const empty: OfflineStorageStats = {
+    totalTiles: 0,
+    totalBytes: 0,
+    runtime: { tiles: 0, bytes: 0 },
+    layers: {},
+    packs: [],
+  };
+  try {
+    const db = await getTileDB();
+    const packs = await db.getAll('packs');
+    const tx = db.transaction('tiles', 'readonly');
+    const store = tx.objectStore('tiles');
+    const layers: OfflineStorageStats['layers'] = {};
+    let totalTiles = 0;
+    let totalBytes = 0;
+    let runtimeTiles = 0;
+    let runtimeBytes = 0;
+    let cursor = await store.openCursor();
+    while (cursor) {
+      const rec = cursor.value;
+      totalTiles += 1;
+      totalBytes += rec.size;
+      const bucket = (layers[rec.layer] ??= { tiles: 0, bytes: 0 });
+      bucket.tiles += 1;
+      bucket.bytes += rec.size;
+      if (rec.packId === '_runtime') {
+        runtimeTiles += 1;
+        runtimeBytes += rec.size;
+      }
+      cursor = await cursor.continue();
+    }
+    await tx.done;
+    return {
+      totalTiles,
+      totalBytes,
+      runtime: { tiles: runtimeTiles, bytes: runtimeBytes },
+      layers,
+      packs,
+    };
+  } catch {
+    return empty;
+  }
+}
+
 export async function deleteOfflinePack(packId: string): Promise<void> {
   const db = await getTileDB();
+  // Tiles may be shared: a tile downloaded for this pack can also belong to
+  // another downloaded pack (overlapping regions/zooms) or have been cached
+  // at runtime first. Shared tiles are reassigned, never deleted here.
+  const others = (await db.getAll('packs')).filter((p) => p.packId !== packId);
+  const coveringPack = (tile: TileRecord): DownloadedPackMeta | undefined =>
+    others.find((other) => {
+      if (other.layer !== tile.layer) return false;
+      if (tile.z < other.minZoom || tile.z > other.maxZoom) return false;
+      // Pack metas don't store bounds; resolve them from the definitions.
+      const def = [...OFFLINE_REGION_PACKS, ...DEM_REGION_PACKS].find((p) => p.id === other.packId);
+      if (!def) return false;
+      const nw = latLngToTile(def.bounds[1][0], def.bounds[0][1], tile.z);
+      const se = latLngToTile(def.bounds[0][0], def.bounds[1][1], tile.z);
+      return tile.x >= nw.x && tile.x <= se.x && tile.y >= nw.y && tile.y <= se.y;
+    });
   const tx = db.transaction(['tiles', 'packs'], 'readwrite');
   const idx = tx.objectStore('tiles').index('by-pack');
   let cursor = await idx.openCursor(IDBKeyRange.only(packId));
   while (cursor) {
-    await cursor.delete();
+    const tile = cursor.value;
+    const keep = coveringPack(tile);
+    if (keep) {
+      await cursor.update({ ...tile, packId: keep.packId });
+    } else {
+      await cursor.delete();
+    }
     cursor = await cursor.continue();
   }
   await tx.objectStore('packs').delete(packId);
@@ -253,7 +444,14 @@ export async function downloadOfflinePack(
   pack: OfflineRegionPack,
   onProgress?: (p: PackDownloadProgress) => void,
   signal?: AbortSignal
-): Promise<{ ok: boolean; saved: number; failed: number; bytes: number; aborted: boolean }> {
+): Promise<{
+  ok: boolean;
+  saved: number;
+  failed: number;
+  bytes: number;
+  aborted: boolean;
+  complete: boolean;
+}> {
   const list = tilesForBounds(pack.bounds, pack.minZoom, pack.maxZoom);
   const db = await getTileDB();
   let completed = 0;
@@ -267,7 +465,8 @@ export async function downloadOfflinePack(
       if (signal?.aborted) return;
       const tile = list[cursorIdx++];
       if (!tile) return;
-      const url = OFFLINE_STANDARD_TILE_URL.replace('{z}', String(tile.z))
+      const template = pack.layer === 'dem' ? OFFLINE_DEM_TILE_URL : OFFLINE_STANDARD_TILE_URL;
+      const url = template.replace('{z}', String(tile.z))
         .replace('{x}', String(tile.x))
         .replace('{y}', String(tile.y));
       try {
@@ -278,9 +477,13 @@ export async function downloadOfflinePack(
         } else {
           const blob = await res.blob();
           const size = blob.size;
+          const key = tileKey(pack.layer, tile.z, tile.x, tile.y);
+          const existing = await db.get('tiles', key);
           await db.put('tiles', {
-            key: tileKey(pack.layer, tile.z, tile.x, tile.y),
-            packId: pack.id,
+            key,
+            // A tile first cached at runtime keeps its runtime ownership, so
+            // deleting this pack later cannot remove shared runtime tiles.
+            packId: existing?.packId === '_runtime' ? '_runtime' : pack.id,
             layer: pack.layer,
             z: tile.z,
             x: tile.x,
@@ -303,23 +506,39 @@ export async function downloadOfflinePack(
 
   await Promise.all([worker(), worker()]);
 
-  if (signal?.aborted) {
-    return { ok: false, saved, failed, bytes, aborted: true };
+  const aborted = signal?.aborted ?? false;
+  // Accurate completion state: when this run saved everything, counts are
+  // exact; otherwise recount tiles actually present (a retry may find tiles
+  // from an earlier run already stored, and a cancelled/failed run may have
+  // only some). Metadata is (re)written from these actuals — never doubled.
+  let presentCount = saved;
+  let presentBytes = bytes;
+  if (saved < list.length) {
+    presentCount = 0;
+    presentBytes = 0;
+    for (const tile of list) {
+      const rec = await db.get('tiles', tileKey(pack.layer, tile.z, tile.x, tile.y));
+      if (rec) {
+        presentCount += 1;
+        presentBytes += rec.size;
+      }
+    }
   }
-
-  if (saved > 0) {
+  const complete = list.length > 0 && presentCount === list.length;
+  if (presentCount > 0) {
     await db.put('packs', {
       packId: pack.id,
       layer: pack.layer,
-      tileCount: saved,
-      sizeBytes: bytes,
+      tileCount: presentCount,
+      sizeBytes: presentBytes,
       downloadedAt: Date.now(),
       minZoom: pack.minZoom,
       maxZoom: pack.maxZoom,
+      complete,
     });
   }
 
-  return { ok: saved > 0, saved, failed, bytes, aborted: false };
+  return { ok: complete, saved, failed, bytes, aborted, complete };
 }
 
 export function formatByteSize(bytes: number): string {

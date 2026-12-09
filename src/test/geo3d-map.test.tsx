@@ -1,0 +1,604 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AppProvider, useApp } from "@/context/AppContext";
+import { DEFAULT_GEO_SETTINGS, type AppData } from "@/lib/dataStore";
+import { t } from "@/lib/i18n";
+import { searchTunisiaPlaces } from "@/lib/tunisiaData";
+import { Geo3DPage } from "@/screens/Geo3DScreen";
+
+interface FakeMapInstance {
+  handlers: Record<string, (e: never) => void>;
+  flyToCalls: Array<{ center: [number, number]; zoom?: number }>;
+  queryImpl: ((layers: string[]) => unknown[]) | null;
+  removed: boolean;
+  sources: Record<string, unknown>;
+  opts: { center?: [number, number]; zoom?: number; pitch?: number; bearing?: number };
+  center: [number, number];
+  zoomVal: number;
+  pitchVal: number;
+  bearingVal: number;
+}
+
+const mocks = vi.hoisted(() => {
+  interface Handlers {
+    [ev: string]: (e: never) => void;
+  }
+  class FakeMarker {
+    element: unknown;
+    lngLat: [number, number] | null = null;
+    constructor(opts?: { element?: unknown }) {
+      this.element = opts?.element;
+    }
+    setLngLat(ll: [number, number]) {
+      this.lngLat = ll;
+      return this;
+    }
+    addTo() {
+      return this;
+    }
+    on() {
+      return this;
+    }
+    remove() {
+      return this;
+    }
+    getElement() {
+      return this.element;
+    }
+    getLngLat() {
+      return this.lngLat ? { lat: this.lngLat[1], lng: this.lngLat[0] } : { lat: 0, lng: 0 };
+    }
+  }
+  class FakeMap {
+    handlers: Handlers = {};
+    flyToCalls: Array<{ center: [number, number]; zoom?: number }> = [];
+    removed = false;
+    sources: Record<string, unknown> = {};
+    opts: { center?: [number, number]; zoom?: number; pitch?: number; bearing?: number } = {};
+    center: [number, number] = [10, 36];
+    zoomVal = 10;
+    pitchVal = 0;
+    bearingVal = 0;
+    constructor(opts?: { center?: [number, number]; zoom?: number; pitch?: number; bearing?: number }) {
+      this.opts = opts ?? {};
+      if (opts?.center) this.center = opts.center;
+      if (opts?.zoom !== undefined) this.zoomVal = opts.zoom;
+      if (state.failNextConstruction) {
+        state.failNextConstruction = false;
+        throw new Error("WebGL unavailable");
+      }
+      state.instances.push(this);
+    }
+    on(ev: string, cb: (e: never) => void) {
+      this.handlers[ev] = cb;
+      return this;
+    }
+    addControl() {}
+    queryTerrainElevation() {
+      return 120;
+    }
+    queryImpl: ((layers: string[]) => unknown[]) | null = null;
+    queryRenderedFeatures(_point: unknown, opts?: { layers?: string[] }) {
+      return this.queryImpl ? this.queryImpl(opts?.layers ?? []) : [];
+    }
+    getSource(id: string) {
+      return {
+        setData: (d: unknown) => {
+          this.sources[id] = d;
+        },
+      };
+    }
+    getZoom() {
+      return this.zoomVal;
+    }
+    getCenter() {
+      return { lng: this.center[0], lat: this.center[1] };
+    }
+    getPitch() {
+      return this.pitchVal;
+    }
+    getBearing() {
+      return this.bearingVal;
+    }
+    setLayoutProperty() {}
+    setTerrain() {}
+    setProjection() {}
+    easeTo() {}
+    fitBounds() {}
+    flyTo(x: { center: [number, number]; zoom?: number }) {
+      this.flyToCalls.push(x);
+      if (x.center) this.center = x.center;
+      if (x.zoom !== undefined) this.zoomVal = x.zoom;
+    }
+    remove() {
+      this.removed = true;
+    }
+  }
+  class FakeBounds {
+    constructor(
+      public a: unknown,
+      public b: unknown,
+    ) {}
+    extend() {}
+  }
+  class Dummy {
+    constructor(..._args: unknown[]) {}
+  }
+  const state = {
+    instances: [] as FakeMap[],
+    failNextConstruction: false,
+    protocols: {} as Record<string, unknown>,
+  };
+  return {
+    state,
+    maplibre: {
+      Map: FakeMap,
+      Marker: FakeMarker,
+      NavigationControl: Dummy,
+      GeolocateControl: Dummy,
+      FullscreenControl: Dummy,
+      ScaleControl: Dummy,
+      LngLatBounds: FakeBounds,
+      addProtocol(name: string, fn: unknown) {
+        state.protocols[name] = fn;
+      },
+    },
+  };
+});
+
+vi.mock("maplibre-gl", () => ({ default: mocks.maplibre }));
+
+const storeMocks = vi.hoisted(() => ({
+  loadAppData: vi.fn(),
+  saveAppData: vi.fn(),
+  listStoredFiles: vi.fn(),
+  saveStoredFiles: vi.fn(),
+  downloadOfflinePack: vi.fn(),
+  getOfflineTileStats: vi.fn(),
+}));
+
+vi.mock("@/lib/dataStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/dataStore")>();
+  const { DEFAULT_GEO_SETTINGS: def } = actual;
+  void def;
+  return { ...actual, loadAppData: storeMocks.loadAppData, saveAppData: storeMocks.saveAppData };
+});
+
+vi.mock("@/lib/offlineTiles", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/offlineTiles")>();
+  return {
+    ...actual,
+    downloadOfflinePack: storeMocks.downloadOfflinePack,
+    getOfflineTileStats: storeMocks.getOfflineTileStats,
+  };
+});
+
+vi.mock("@/lib/fileService", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/fileService")>();
+  return {
+    ...actual,
+    listStoredFiles: storeMocks.listStoredFiles,
+    saveStoredFiles: storeMocks.saveStoredFiles,
+  };
+});
+
+function makeData(): AppData {
+  return {
+    folders: [],
+    activity: [],
+    projects: [],
+    bookmarks: [],
+    routes: [],
+    polygons: [],
+    circles: [],
+    geoFolders: [],
+    customMaps: [],
+    geoSettings: DEFAULT_GEO_SETTINGS,
+    language: "ar",
+    theme: "dark",
+  };
+}
+
+let ctx!: ReturnType<typeof useApp>;
+function Probe() {
+  ctx = useApp();
+  return (
+    <>
+      <span data-testid="ready">{String(ctx.ready)}</span>
+      <span data-testid="toast">{ctx.toast ?? ""}</span>
+    </>
+  );
+}
+
+let lastUnmount: (() => void) | null = null;
+let lastRerender: ((ui: React.ReactNode) => void) | null = null;
+async function renderReady() {
+  const utils = render(
+    <AppProvider>
+      <Probe />
+      <Geo3DPage />
+    </AppProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId("ready")).toHaveTextContent("true"));
+  lastUnmount = utils.unmount;
+  lastRerender = utils.rerender;
+  await waitFor(() => expect(mocks.state.instances.length).toBeGreaterThan(0));
+  const map = mocks.state.instances[mocks.state.instances.length - 1] as FakeMapInstance;
+  await act(async () => {
+    map.handlers["load"]?.({} as never);
+  });
+  return map;
+}
+
+function clickAt(map: FakeMapInstance, lat: number, lng: number) {
+  const handler = map.handlers["click"];
+  if (!handler) throw new Error("click handler was not registered");
+  act(() => {
+    handler({ lngLat: { lat, lng }, point: { x: 1, y: 1 } } as never);
+  });
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.state.instances.length = 0;
+  mocks.state.failNextConstruction = false;
+  storeMocks.loadAppData.mockResolvedValue(makeData());
+  storeMocks.saveAppData.mockResolvedValue(undefined);
+  storeMocks.listStoredFiles.mockResolvedValue([]);
+  storeMocks.saveStoredFiles.mockResolvedValue(undefined);
+  storeMocks.downloadOfflinePack.mockResolvedValue({
+    ok: true,
+    saved: 1,
+    failed: 0,
+    bytes: 42,
+    aborted: false,
+  });
+  storeMocks.getOfflineTileStats.mockResolvedValue({ totalTiles: 0, totalBytes: 0, packs: [] });
+});
+
+describe("Geo3D map stability", () => {
+  it("map clicks reach the latest render: markers are created with current names", async () => {
+    const map = await renderReady();
+
+    fireEvent.click(screen.getByText(t("ar", "g3Marker")));
+    clickAt(map, 36.8, 10.18);
+    await waitFor(() => expect(ctx.data.bookmarks).toHaveLength(1));
+    expect(ctx.data.bookmarks[0]?.name).toBe(`${t("ar", "g3Marker")} 1`);
+
+    fireEvent.click(screen.getByText(t("ar", "g3Marker")));
+    clickAt(map, 36.9, 10.2);
+    await waitFor(() => expect(ctx.data.bookmarks).toHaveLength(2));
+    // Second creation must use the LATEST data (length 1), not the first render's.
+    expect(ctx.data.bookmarks[1]?.name).toBe(`${t("ar", "g3Marker")} 2`);
+    expect(ctx.data.bookmarks[1]?.lat).toBeCloseTo(36.9);
+  });
+
+  it("route tool accumulates draft points from clicks", async () => {
+    const map = await renderReady();
+    fireEvent.click(screen.getByText(t("ar", "g3Path")));
+    clickAt(map, 36.8, 10.18);
+    clickAt(map, 36.9, 10.28);
+    await waitFor(() =>
+      expect(screen.getByTestId("geo3d-hud").textContent).toContain(t("ar", "distance")),
+    );
+  });
+
+  it("shows a fallback with retry when map construction fails, and recovers on retry", async () => {
+    mocks.state.failNextConstruction = true;
+    render(
+      <AppProvider>
+        <Probe />
+        <Geo3DPage />
+      </AppProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("ready")).toHaveTextContent("true"));
+    expect(await screen.findByText(t("ar", "g3MapLoadFailed"))).toBeTruthy();
+
+    fireEvent.click(screen.getByText(t("ar", "retry")));
+    await waitFor(() => expect(mocks.state.instances.length).toBe(1));
+    await waitFor(() => expect(screen.queryByText(t("ar", "g3MapLoadFailed"))).toBeNull());
+  });
+
+  it("search by coordinates flies the map and drops a pin", async () => {
+    const map = await renderReady();
+    const input = screen.getByPlaceholderText(t("ar", "searchLocation"));
+    fireEvent.change(input, { target: { value: "36.8065, 10.1815" } });
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "search") }));
+
+    await waitFor(() => expect(map.flyToCalls.length).toBeGreaterThan(0));
+    expect(map.flyToCalls[0]?.center).toEqual([10.1815, 36.8065]);
+    expect(map.flyToCalls[0]?.zoom).toBe(13);
+  });
+
+  it("search by place name lists offline Tunisia places and flies there", async () => {
+    const map = await renderReady();
+    const place = searchTunisiaPlaces("Sousse", 1)[0];
+    expect(place).toBeTruthy();
+
+    const input = screen.getByPlaceholderText(t("ar", "searchLocation"));
+    fireEvent.change(input, { target: { value: "Sousse" } });
+
+    const results = await screen.findAllByText(place!.nameAr, { exact: false });
+    fireEvent.click(results[0]!);
+
+    await waitFor(() => expect(map.flyToCalls.length).toBeGreaterThan(0));
+    expect(map.flyToCalls[0]?.center).toEqual([place!.lng, place!.lat]);
+  });
+});
+
+describe("Geo3D Round 2: camera, coordinates, points", () => {
+  it("restores the saved camera position on map creation", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        camera: { center: [10.5, 36.8], zoom: 9.25, pitch: 40, bearing: 15 },
+      },
+    });
+    const map = await renderReady();
+    expect(map.opts.center).toEqual([10.5, 36.8]);
+    expect(map.opts.zoom).toBe(9.25);
+    expect(map.opts.pitch).toBe(40);
+    expect(map.opts.bearing).toBe(15);
+  });
+
+  it("persists camera position/zoom on moveend", async () => {
+    const map = await renderReady();
+    map.center = [11.1234567, 37.7654321];
+    map.zoomVal = 8.5;
+    map.pitchVal = 30;
+    map.bearingVal = -20;
+    await act(async () => {
+      map.handlers["moveend"]?.({} as never);
+    });
+    await waitFor(
+      () =>
+        expect(ctx.data.geoSettings.camera).toEqual({
+          center: [11.123457, 37.765432],
+          zoom: 8.5,
+          pitch: 30,
+          bearing: -20,
+        }),
+      { timeout: 3000 },
+    );
+  });
+
+  it("marker coordinates can be edited (and invalid values rejected)", async () => {
+    const map = await renderReady();
+    fireEvent.click(screen.getByText(t("ar", "g3Marker")));
+    clickAt(map, 36.8, 10.18);
+    await waitFor(() => expect(ctx.data.bookmarks).toHaveLength(1));
+
+    const latInput = await screen.findByLabelText(t("ar", "latitude"));
+    fireEvent.change(latInput, { target: { value: "37.5" } });
+    fireEvent.blur(latInput);
+    await waitFor(() => expect(ctx.data.bookmarks[0]?.lat).toBe(37.5));
+
+    fireEvent.change(latInput, { target: { value: "999" } });
+    fireEvent.blur(latInput);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(ctx.data.bookmarks[0]?.lat).toBe(37.5);
+  });
+
+  it("double-click finishes a route; points can then be edited and deleted", async () => {
+    const map = await renderReady();
+    fireEvent.click(screen.getByText(t("ar", "g3Path")));
+    clickAt(map, 36.8, 10.18);
+    clickAt(map, 36.9, 10.28);
+    clickAt(map, 37.0, 10.38);
+
+    await act(async () => {
+      map.handlers["dblclick"]?.({ preventDefault: () => undefined } as never);
+    });
+    await waitFor(() => expect(ctx.data.routes).toHaveLength(1));
+    expect(ctx.data.routes[0]?.points).toHaveLength(3);
+
+    // Edit first point latitude via the inspector point editor.
+    const lat1 = await screen.findByLabelText(`${t("ar", "latitude")} 1`);
+    fireEvent.change(lat1, { target: { value: "36.7" } });
+    fireEvent.blur(lat1);
+    await waitFor(() => expect(ctx.data.routes[0]?.points[0]?.[0]).toBe(36.7));
+
+    // Delete the third point.
+    fireEvent.click(screen.getByLabelText(`${t("ar", "delete")} 3`));
+    await waitFor(() => expect(ctx.data.routes[0]?.points).toHaveLength(2));
+    expect(ctx.data.routes[0]?.points[1]?.[0]).toBeCloseTo(36.9);
+  });
+
+  it("finishing a measurement reports distance/area in a toast", async () => {
+    const map = await renderReady();
+    fireEvent.click(screen.getByText(t("ar", "g3Measure")));
+    clickAt(map, 36.8, 10.18);
+    clickAt(map, 36.9, 10.28);
+    clickAt(map, 36.95, 10.38);
+    fireEvent.click(screen.getByText(t("ar", "g3Finish")));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("toast").textContent).toContain(t("ar", "distance")),
+    );
+    expect(screen.getByTestId("toast").textContent).toContain(t("ar", "area"));
+  });
+
+  it("coordinate search rejects out-of-range values with a specific message", async () => {
+    const map = await renderReady();
+    const input = screen.getByPlaceholderText(t("ar", "searchLocation"));
+    fireEvent.change(input, { target: { value: "999, 999" } });
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "search") }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("toast").textContent).toContain(t("ar", "g3CoordsOutOfRange")),
+    );
+    expect(map.flyToCalls).toHaveLength(0);
+  });
+});
+
+describe("Geo3D camera save debouncing", () => {
+  it("coalesces rapid moveend events into one save with the final camera", async () => {
+    const map = await renderReady();
+    vi.useFakeTimers();
+    try {
+      const fire = () => map.handlers["moveend"]?.({} as never);
+      map.center = [10, 36];
+      fire();
+      map.center = [10.5, 36.5];
+      fire();
+      map.center = [11, 37];
+      map.zoomVal = 9;
+      fire();
+      // Nothing written yet (debounce window still open).
+      expect(ctx.data.geoSettings.camera).toBeUndefined();
+      act(() => {
+        vi.advanceTimersByTime(800);
+      });
+      expect(ctx.data.geoSettings.camera?.center).toEqual([11, 37]);
+      expect(ctx.data.geoSettings.camera?.zoom).toBe(9);
+      expect(storeMocks.saveAppData.mock.calls.length).toBeLessThanOrEqual(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushes the pending camera on unmount without waiting for the debounce", async () => {
+    const map = await renderReady();
+    vi.useFakeTimers();
+    map.center = [10.25, 36.25];
+    map.zoomVal = 7;
+    map.handlers["moveend"]?.({} as never);
+    expect(ctx.data.geoSettings.camera).toBeUndefined();
+    vi.useRealTimers();
+    // Simulate in-app navigation away: only the Geo3D page unmounts,
+    // the AppProvider (like in production) stays mounted.
+    act(() =>
+      lastRerender?.(
+        <AppProvider>
+          <Probe />
+        </AppProvider>,
+      ),
+    );
+    await waitFor(() => expect(ctx.data.geoSettings.camera?.center).toEqual([10.25, 36.25]));
+  });
+});
+
+describe("Geo3D offline layers", () => {
+  it("registers the tiu-tile protocol before creating the map", async () => {
+    await renderReady();
+    expect(mocks.state.protocols["tiu-tile"]).toBeTypeOf("function");
+  });
+
+  it("loads governorate boundaries and sets them on the govbound source", async () => {
+    const fc = {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: { pcode: "TUN.001.001", name: "Tunis", name_ar: "تونس" },
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [10, 36],
+                [10.3, 36],
+                [10.3, 36.3],
+                [10, 36.3],
+                [10, 36],
+              ],
+            ],
+          },
+        },
+      ],
+    };
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => fc,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const map = await renderReady();
+      await waitFor(() => expect(map.sources["govbound"]).toEqual(fc));
+      const urls = (fetchMock.mock.calls as unknown[][]).map((c) => String(c[0]));
+      expect(urls.some((u) => u.includes("tunisia-governorates"))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("offline packs section downloads a Tunisia pack", async () => {
+    await renderReady();
+    fireEvent.click(screen.getAllByText(t("ar", "layers"))[0]!);
+    expect(await screen.findByText(t("ar", "offlineMaps"))).toBeTruthy();
+    const downloadBtns = await screen.findAllByText(t("ar", "download"));
+    fireEvent.click(downloadBtns[0]!);
+    await waitFor(() => expect(storeMocks.downloadOfflinePack).toHaveBeenCalledTimes(1));
+    expect(storeMocks.downloadOfflinePack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "tn-overview" }),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+});
+
+describe("Geo3D boundaries, DEM packs and tile archives", () => {
+  it("clicking a governorate identifies it with name, code and region", async () => {
+    const map = await renderReady();
+    map.queryImpl = (layers) =>
+      layers.includes("gov-fill")
+        ? [
+            {
+              properties: {
+                pcode: "TUN.001.001",
+                name: "Tunis",
+                name_ar: "تونس",
+                region: "North East",
+                region_ar: "الشمال الشرقي",
+              },
+            },
+          ]
+        : [];
+    clickAt(map, 36.8, 10.18);
+    expect(await screen.findByText("تونس")).toBeTruthy();
+    expect(screen.getByText("TUN.001.001", { exact: false })).toBeTruthy();
+    expect(screen.getByText(t("ar", "layerGovernorates"))).toBeTruthy();
+  });
+
+  it("DEM pack section downloads the national DEM pack", async () => {
+    await renderReady();
+    fireEvent.click(screen.getAllByText(t("ar", "layers"))[0]!);
+    expect(await screen.findByText(t("ar", "g3DemPacks"))).toBeTruthy();
+    const downloadBtns = await screen.findAllByText(t("ar", "download"));
+    // 5 standard packs first, then DEM packs — first DEM is index 5.
+    fireEvent.click(downloadBtns[5]!);
+    await waitFor(() => expect(storeMocks.downloadOfflinePack).toHaveBeenCalled());
+    expect(storeMocks.downloadOfflinePack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "dem-tn-overview", layer: "dem" }),
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+
+  it("tile archive picker validates files and explains support honestly", async () => {
+    await renderReady();
+    fireEvent.click(screen.getAllByText(t("ar", "g3Places"))[0]!);
+    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
+    const tileInput = inputs.find((i) => (i.getAttribute("accept") ?? "").includes("pmtiles"));
+    expect(tileInput).toBeTruthy();
+
+    const bad = new File(["hello"], "archive.pmtiles", { type: "application/octet-stream" });
+    fireEvent.change(tileInput!, { target: { files: [bad] } });
+    await waitFor(() =>
+      expect(screen.getByTestId("toast").textContent).toContain(t("ar", "g3TileArchiveInvalid")),
+    );
+
+    const good = new File(["PMTiles\x00\x00\x00"], "tn.pmtiles", {
+      type: "application/octet-stream",
+    });
+    fireEvent.change(tileInput!, { target: { files: [good] } });
+    await waitFor(() =>
+      expect(screen.getByTestId("toast").textContent).toContain(
+        t("ar", "g3TileArchiveUnsupported"),
+      ),
+    );
+  });
+});

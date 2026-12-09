@@ -3,6 +3,7 @@
  * Independent from the camera, so a profile works even when the 3D terrain has not loaded.
  */
 import { haversineDistance } from "@/lib/geo";
+import { cacheTileBlob, getCachedTileBlob } from "@/lib/offlineTiles";
 
 export const TERRARIUM_URL =
   "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png";
@@ -31,32 +32,67 @@ export function lngLatToTilePixel(lat: number, lng: number, zoom: number) {
 
 const tileCache = new Map<string, Promise<Uint8ClampedArray | null>>();
 
+function decodeImage(img: HTMLImageElement): Uint8ClampedArray | null {
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = TILE_SIZE;
+    canvas.height = TILE_SIZE;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, TILE_SIZE, TILE_SIZE).data;
+  } catch {
+    return null;
+  }
+}
+
+function loadImage(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
 function loadTile(z: number, x: number, y: number): Promise<Uint8ClampedArray | null> {
   const key = `${z}/${x}/${y}`;
   const hit = tileCache.get(key);
   if (hit) return hit;
-  const p = new Promise<Uint8ClampedArray | null>((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => {
+  const remote = TERRARIUM_URL.replace("{z}", String(z))
+    .replace("{x}", String(x))
+    .replace("{y}", String(y));
+  const p = (async (): Promise<Uint8ClampedArray | null> => {
+    // Offline path: DEM tiles fetched before (profiles, 3D terrain via the
+    // tiu-tile protocol) are persisted in the offline tile store.
+    const cached = await getCachedTileBlob("dem", z, x, y).catch(() => null);
+    if (cached) {
+      const url = URL.createObjectURL(cached);
       try {
-        const canvas = document.createElement("canvas");
-        canvas.width = TILE_SIZE;
-        canvas.height = TILE_SIZE;
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        if (!ctx) return resolve(null);
-        ctx.drawImage(img, 0, 0);
-        resolve(ctx.getImageData(0, 0, TILE_SIZE, TILE_SIZE).data);
-      } catch {
-        resolve(null);
+        const img = await loadImage(url);
+        if (img) return decodeImage(img);
+      } finally {
+        URL.revokeObjectURL(url);
       }
-    };
-    img.onerror = () => resolve(null);
-    img.src = TERRARIUM_URL.replace("{z}", String(z))
-      .replace("{x}", String(x))
-      .replace("{y}", String(y));
-  });
+    }
+    const img = await loadImage(remote);
+    if (!img) return null;
+    // Persist a copy for offline reuse (best-effort, never blocks the profile).
+    void fetch(remote)
+      .then((r) => (r.ok ? r.blob() : null))
+      .then((b) => (b ? cacheTileBlob("dem", z, x, y, b) : undefined))
+      .catch(() => undefined);
+    return decodeImage(img);
+  })();
   tileCache.set(key, p);
+  // Bound the in-memory promise cache so long sessions can't grow it forever
+  // (persistent copies live in the offline tile store).
+  while (tileCache.size > 200) {
+    const oldest = tileCache.keys().next().value;
+    if (oldest === undefined) break;
+    tileCache.delete(oldest);
+  }
   return p;
 }
 

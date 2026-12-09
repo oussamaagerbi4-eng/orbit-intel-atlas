@@ -1,0 +1,130 @@
+import "fake-indexeddb/auto";
+import { Blob as NodeBlob } from "node:buffer";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  handleOfflineTileRequest,
+  offlineTileTemplate,
+  offlineTileUrl,
+  registerOfflineTileProtocol,
+} from "@/lib/offlineProtocol";
+import { cacheTileBlob, getCachedTileBlob } from "@/lib/offlineTiles";
+import { loadAdminBoundaries } from "@/lib/adminBoundaries";
+import { getData, putData } from "@/lib/fileStore";
+
+// Node Blob survives fake-indexeddb structured clone; jsdom's does not.
+Object.defineProperty(globalThis, "Blob", { value: NodeBlob, writable: true, configurable: true });
+
+const tileBytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
+
+function okFetch(blob: Blob) {
+  return vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    blob: async () => blob,
+  })) as unknown as typeof fetch;
+}
+
+describe("offline tile protocol", () => {
+  it("builds tiu-tile urls", () => {
+    expect(offlineTileUrl("standard", 6, 32, 24)).toBe("tiu-tile://standard/6/32/24");
+    expect(offlineTileTemplate("dem")).toBe("tiu-tile://dem/{z}/{x}/{y}");
+  });
+
+  it("serves cache hits without touching the network", async () => {
+    await cacheTileBlob("standard", 6, 32, 24, new Blob([tileBytes], { type: "image/png" }));
+    const fetchFn = okFetch(new Blob(["network"]));
+    const res = await handleOfflineTileRequest("tiu-tile://standard/6/32/24", fetchFn);
+    expect(res.status).toBe(200);
+    expect(Array.from(new Uint8Array(await res.arrayBuffer()))).toEqual(Array.from(tileBytes));
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("fetches on miss, caches the tile, then serves it from cache", async () => {
+    const url = "tiu-tile://standard/6/33/25";
+    expect(await getCachedTileBlob("standard", 6, 33, 25)).toBeNull();
+    const fetchFn = okFetch(new Blob([tileBytes], { type: "image/png" }));
+
+    const first = await handleOfflineTileRequest(url, fetchFn);
+    expect(first.status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(String((fetchFn as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]?.[0])).toContain(
+      "tile.openstreetmap.org/6/33/25",
+    );
+
+    const cached = await getCachedTileBlob("standard", 6, 33, 25);
+    expect(cached?.size).toBe(tileBytes.byteLength);
+
+    const second = await handleOfflineTileRequest(url, fetchFn);
+    expect(second.status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(1); // still one network call
+  });
+
+  it("offline miss: raster gets a transparent tile, DEM gets an error (no elevation spikes)", async () => {
+    const offline = vi.fn(async () => {
+      throw new Error("network down");
+    }) as unknown as typeof fetch;
+
+    const std = await handleOfflineTileRequest("tiu-tile://standard/6/34/26", offline);
+    expect(std.status).toBe(200);
+    expect(std.headers.get("Content-Type")).toBe("image/png");
+    expect((await std.arrayBuffer()).byteLength).toBeGreaterThan(0);
+
+    const dem = await handleOfflineTileRequest("tiu-tile://dem/11/1000/900", offline);
+    expect(dem.status).toBe(404);
+  });
+
+  it("rejects malformed tile urls", async () => {
+    const fetchFn = okFetch(new Blob(["x"]));
+    expect((await handleOfflineTileRequest("tiu-tile://aerial/6/32/24", fetchFn)).status).toBe(404);
+    expect((await handleOfflineTileRequest("tiu-tile://standard/6/999/24", fetchFn)).status).toBe(404);
+    expect((await handleOfflineTileRequest("not a url", fetchFn)).status).toBe(404);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("registers the protocol handler exactly once", async () => {
+    const addProtocol = vi.fn();
+    registerOfflineTileProtocol(addProtocol);
+    registerOfflineTileProtocol(addProtocol);
+    expect(addProtocol).toHaveBeenCalledTimes(1);
+    expect(addProtocol.mock.calls[0]?.[0]).toBe("tiu-tile");
+  });
+});
+
+describe("admin boundary loader", () => {
+  const fc = {
+    type: "FeatureCollection",
+    features: [{ type: "Feature", properties: { name: "Tunis" }, geometry: null }],
+  };
+
+  it("serves cached boundaries from IndexedDB without fetching", async () => {
+    await putData("geoBoundariesTnGovV1", fc);
+    const fetchFn = vi.fn(async () => {
+      throw new Error("should not be called");
+    }) as unknown as typeof fetch;
+    await expect(loadAdminBoundaries("governorates", fetchFn)).resolves.toEqual(fc);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("fetches, validates and caches boundaries on miss", async () => {
+    const fetchFn = vi.fn(async () => ({
+      ok: true,
+      json: async () => fc,
+    })) as unknown as typeof fetch;
+    await expect(loadAdminBoundaries("delegations", fetchFn)).resolves.toEqual(fc);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(String((fetchFn as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]?.[0])).toContain(
+      "tunisia-delegations.geojson",
+    );
+    await expect(getData("geoBoundariesTnDelV1")).resolves.toEqual(fc);
+  });
+
+  it("returns null for invalid boundary payloads", async () => {
+    await putData("geoBoundariesTnGovV1", null);
+    const fetchFn = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ hello: 1 }),
+    })) as unknown as typeof fetch;
+    await expect(loadAdminBoundaries("governorates", fetchFn)).resolves.toBeNull();
+  });
+});

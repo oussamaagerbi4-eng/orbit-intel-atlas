@@ -25,6 +25,8 @@ import {
   X,
   Pencil,
   Activity,
+  Search,
+  Loader2,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { t } from "@/lib/i18n";
@@ -41,11 +43,12 @@ import {
   formatDMS,
   haversineDistance,
   markerSvgHtml,
+  parseCoordinates,
   polygonAreaSqMeters,
   polygonPerimeter,
   routeDistance,
 } from "@/lib/geo";
-import { TUNISIA_BORDER_POLYGON } from "@/lib/tunisiaData";
+import { TUNISIA_BORDER_POLYGON, searchTunisiaPlaces, type TunisiaPlace } from "@/lib/tunisiaData";
 import {
   circleArea,
   circleRing,
@@ -55,10 +58,28 @@ import {
   type FeatureKind,
   type FeatureRef,
 } from "@/lib/geo3d";
-import { TERRARIUM_URL, elevationProfile, type ProfileSample } from "@/lib/elevation";
+import { elevationProfile, type ProfileSample } from "@/lib/elevation";
+import { offlineTileTemplate, registerOfflineTileProtocol } from "@/lib/offlineProtocol";
 import { exportGeoToKml, importKmlOrKmzFile } from "@/lib/kml";
+import { loadAdminBoundaries } from "@/lib/adminBoundaries";
+import { parseGeoJson, validateTileArchive } from "@/lib/geoImport";
+import {
+  DEM_REGION_PACKS,
+  OFFLINE_REGION_PACKS,
+  deleteOfflinePack,
+  downloadOfflinePack,
+  estimateDemPackBytes,
+  estimatePackTileCount,
+  formatByteSize,
+  getOfflineStorageStats,
+  type DownloadedPackMeta,
+  type OfflineRegionPack,
+  type OfflineStorageStats,
+  type PackDownloadProgress,
+} from "@/lib/offlineTiles";
 import {
   uid,
+  type GeoCamera,
   type GeoCategory,
   type GeoCircle,
   type GeoPolygon,
@@ -98,12 +119,15 @@ const emptyFc = { type: "FeatureCollection" as const, features: [] as never[] };
 function buildStyle(): maplibregl.StyleSpecification {
   return {
     version: 8,
+    glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
     projection: { type: "globe" },
     sky: { "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] },
     sources: {
       standard: {
         type: "raster",
-        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        // Offline-first protocol: downloaded packs / cache hit → local store;
+        // miss → online OSM fetch (cached for next time). See offlineProtocol.
+        tiles: [offlineTileTemplate("standard")],
         tileSize: 256,
         maxzoom: 19,
         attribution: "© OpenStreetMap contributors",
@@ -124,7 +148,7 @@ function buildStyle(): maplibregl.StyleSpecification {
       },
       dem: {
         type: "raster-dem",
-        tiles: [TERRARIUM_URL],
+        tiles: [offlineTileTemplate("dem")],
         encoding: "terrarium",
         tileSize: 256,
         maxzoom: 15,
@@ -133,6 +157,8 @@ function buildStyle(): maplibregl.StyleSpecification {
       lines: { type: "geojson", data: emptyFc },
       zones: { type: "geojson", data: emptyFc },
       draft: { type: "geojson", data: emptyFc },
+      govbound: { type: "geojson", data: emptyFc },
+      delbound: { type: "geojson", data: emptyFc },
       tunisia: {
         type: "geojson",
         data: {
@@ -158,6 +184,41 @@ function buildStyle(): maplibregl.StyleSpecification {
         type: "line",
         source: "tunisia",
         paint: { "line-color": "#22d3ee", "line-width": 2, "line-dasharray": [3, 2] },
+      },
+      {
+        id: "gov-fill",
+        type: "fill",
+        source: "govbound",
+        paint: { "fill-color": "#22d3ee", "fill-opacity": 0.05 },
+      },
+      {
+        id: "gov-line",
+        type: "line",
+        source: "govbound",
+        paint: { "line-color": "#22d3ee", "line-width": 1.4, "line-opacity": 0.75, "line-dasharray": [2, 1.2] },
+      },
+      {
+        id: "gov-label",
+        type: "symbol",
+        source: "govbound",
+        minzoom: 5,
+        layout: {
+          "text-field": ["get", "name"],
+          "text-font": ["Noto Sans Regular"],
+          "text-size": 12,
+          "text-allow-overlap": false,
+        },
+        paint: {
+          "text-color": "#a5f3fc",
+          "text-halo-color": "#0b1220",
+          "text-halo-width": 1.2,
+        },
+      },
+      {
+        id: "del-line",
+        type: "line",
+        source: "delbound",
+        paint: { "line-color": "#f59e0b", "line-width": 0.8, "line-opacity": 0.45, "line-dasharray": [1, 1.4] },
       },
       {
         id: "zone-fill",
@@ -286,7 +347,7 @@ function ColorRow({
 }
 
 export function Geo3DPage() {
-  const { data, mutate, showToast } = useApp();
+  const { data, mutate, showToast, ready } = useApp();
   const lang = data.language;
   const settings = data.geoSettings;
   const vis = settings.visibility;
@@ -297,7 +358,11 @@ export function Geo3DPage() {
   const markersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const handlesRef = useRef<maplibregl.Marker[]>([]);
   const hoverMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const searchMarkerRef = useRef<maplibregl.Marker | null>(null);
   const kmlInputRef = useRef<HTMLInputElement>(null);
+  const geoJsonInputRef = useRef<HTMLInputElement>(null);
+  const tileArchiveInputRef = useRef<HTMLInputElement>(null);
+  const packAbortRef = useRef<AbortController | null>(null);
   const profileBoxRef = useRef<HTMLDivElement>(null);
 
   const [mapReady, setMapReady] = useState(false);
@@ -325,10 +390,75 @@ export function Geo3DPage() {
     null,
   );
   const [override, setOverride] = useState<Override>(null);
+  const [mapError, setMapError] = useState(false);
+  const [mapRetry, setMapRetry] = useState(0);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [placeResults, setPlaceResults] = useState<TunisiaPlace[]>([]);
+  const [onlineResults, setOnlineResults] = useState<
+    Array<{ display_name: string; lat: string; lon: string }>
+  >([]);
+  const [searching, setSearching] = useState(false);
+  const [govData, setGovData] = useState<unknown>(null);
+  const [delData, setDelData] = useState<unknown>(null);
+  const [packs, setPacks] = useState<DownloadedPackMeta[]>([]);
+  const [packBusy, setPackBusy] = useState<string | null>(null);
+  const [packProgress, setPackProgress] = useState<PackDownloadProgress | null>(null);
+  const [packToDelete, setPackToDelete] = useState<string | null>(null);
+  const [storageStats, setStorageStats] = useState<OfflineStorageStats | null>(null);
+  const [boundaryInfo, setBoundaryInfo] = useState<{
+    level: "governorates" | "delegations";
+    props: Record<string, string>;
+  } | null>(null);
 
   // Latest state for map event handlers (registered once).
-  const live = useRef({ tool, draft, circleCenter, selected });
-  live.current = { tool, draft, circleCenter, selected };
+  const live = useRef({ tool, draft, circleCenter, selected, editing });
+  live.current = { tool, draft, circleCenter, selected, editing };
+  // MapLibre handlers are registered once, so clicks must reach the latest render.
+  const onMapClickRef = useRef<(e: maplibregl.MapMouseEvent) => void>(() => {});
+  const finishDraftRef = useRef<() => void>(() => {});
+  // Camera restored from the previous visit. Refreshed on every render
+  // until the map exists, so a pre-load fallback value can't stick.
+  const initialCameraRef = useRef(settings.camera);
+  if (!mapRef.current) initialCameraRef.current = settings.camera;
+  const lastCameraRef = useRef<string | null>(null);
+  const cameraTimerRef = useRef<number | null>(null);
+  const pendingCameraRef = useRef<GeoCamera | null>(null);
+
+  // Camera saves are debounced: `moveend` fires for every animation frame of
+  // a flight/pan, and each save rewrites the whole persisted app record.
+  // flushCameraSave runs on idle (debounce), on page-hide, and on unmount.
+  function flushCameraSave() {
+    if (cameraTimerRef.current !== null) {
+      window.clearTimeout(cameraTimerRef.current);
+      cameraTimerRef.current = null;
+    }
+    const camera = pendingCameraRef.current;
+    if (!camera) return;
+    pendingCameraRef.current = null;
+    const key = JSON.stringify(camera);
+    if (lastCameraRef.current === key) return;
+    lastCameraRef.current = key;
+    mutate((d) => ({ ...d, geoSettings: { ...d.geoSettings, camera } }));
+  }
+  function scheduleCameraSave(camera: GeoCamera) {
+    pendingCameraRef.current = camera;
+    if (cameraTimerRef.current !== null) window.clearTimeout(cameraTimerRef.current);
+    cameraTimerRef.current = window.setTimeout(flushCameraSave, 800);
+  }
+
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") flushCameraSave();
+    };
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", onHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", onHidden);
+      flushCameraSave();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const on = () => setOnline(true);
@@ -343,55 +473,111 @@ export function Geo3DPage() {
 
   // --- Map creation -------------------------------------------------------
   useEffect(() => {
-    if (!containerRef.current) return;
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: buildStyle(),
-      center: [TUNISIA_CENTER[1], TUNISIA_CENTER[0]],
-      zoom: 4.6,
-      maxPitch: 85,
-      attributionControl: { compact: true },
-    });
-    mapRef.current = map;
-    const markerStore = markersRef.current;
-    map.addControl(
-      new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true, showZoom: true }),
-      "top-right",
-    );
-    map.addControl(
-      new maplibregl.GeolocateControl({
-        positionOptions: { enableHighAccuracy: true },
-        trackUserLocation: true,
-      }),
-      "top-right",
-    );
-    const fsHost = containerRef.current.parentElement?.parentElement ?? null;
-    map.addControl(
-      new maplibregl.FullscreenControl(fsHost ? { container: fsHost } : {}),
-      "top-right",
-    );
-    map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
-    map.on("load", () => setMapReady(true));
-
+    if (!ready || !containerRef.current) return;
+    // Duplicate-init guard: if a previous map survived (remount/retry races),
+    // remove it instead of stacking a second canvas in the same container.
+    if (mapRef.current) {
+      try {
+        mapRef.current.remove();
+      } catch {
+        /* already removed */
+      }
+      mapRef.current = null;
+    }
+    let map: maplibregl.Map | null = null;
     let raf = 0;
-    map.on("mousemove", (e) => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(() => {
-        const ele = map.queryTerrainElevation(e.lngLat);
-        setCursor({
-          lat: e.lngLat.lat,
-          lng: e.lngLat.lng,
-          ele: typeof ele === "number" ? ele : null,
-        });
-        const s = live.current;
-        if (s.tool === "circle" && s.circleCenter) setCircleEdge([e.lngLat.lat, e.lngLat.lng]);
+    try {
+      registerOfflineTileProtocol((name, fn) => {
+        const mp = maplibregl as unknown as {
+          addProtocol?: (n: string, f: (p: { url: string }) => Promise<Response>) => void;
+        };
+        mp.addProtocol?.(name, fn);
       });
-    });
-    map.on("click", (e) => onMapClick(e));
-    map.on("dblclick", (e) => {
-      if (live.current.tool !== "none") e.preventDefault();
-    });
+      const cam = initialCameraRef.current;
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        style: buildStyle(),
+        center: cam ? [cam.center[0], cam.center[1]] : [TUNISIA_CENTER[1], TUNISIA_CENTER[0]],
+        zoom: cam?.zoom ?? 4.6,
+        pitch: cam?.pitch ?? 0,
+        bearing: cam?.bearing ?? 0,
+        maxPitch: 85,
+        attributionControl: { compact: true },
+      });
+      mapRef.current = map;
+      const markerStore = markersRef.current;
+      map.addControl(
+        new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true, showZoom: true }),
+        "top-right",
+      );
+      map.addControl(
+        new maplibregl.GeolocateControl({
+          positionOptions: { enableHighAccuracy: true },
+          trackUserLocation: true,
+        }),
+        "top-right",
+      );
+      const fsHost = containerRef.current.parentElement?.parentElement ?? null;
+      map.addControl(
+        new maplibregl.FullscreenControl(fsHost ? { container: fsHost } : {}),
+        "top-right",
+      );
+      map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+      map.on("load", () => setMapReady(true));
 
+      map.on("mousemove", (e) => {
+        cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(() => {
+          if (mapRef.current !== map) return; // Map was removed/replaced meanwhile.
+          const ele = map!.queryTerrainElevation(e.lngLat);
+          setCursor({
+            lat: e.lngLat.lat,
+            lng: e.lngLat.lng,
+            ele: typeof ele === "number" ? ele : null,
+          });
+          const s = live.current;
+          if (s.tool === "circle" && s.circleCenter) setCircleEdge([e.lngLat.lat, e.lngLat.lng]);
+        });
+      });
+      map.on("click", (e) => onMapClickRef.current(e));
+      map.on("dblclick", (e) => {
+        const s = live.current;
+        if (s.editing) {
+          e.preventDefault(); // Vertex double-click deletes a point; don't zoom too.
+          return;
+        }
+        if (s.tool === "route" || s.tool === "zone") {
+          e.preventDefault();
+          finishDraftRef.current();
+        }
+      });
+      map.on("moveend", () => {
+        if (mapRef.current !== map) return;
+        const c = map!.getCenter();
+        const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
+        scheduleCameraSave({
+          center: [r6(c.lng), r6(c.lat)],
+          zoom: Math.round(map!.getZoom() * 100) / 100,
+          pitch: Math.round(map!.getPitch() * 10) / 10,
+          bearing: Math.round(map!.getBearing() * 10) / 10,
+        });
+      });
+      setMapError(false);
+    } catch {
+      // WebGL unavailable or map construction failed: show the fallback
+      // panel with retry instead of crashing/blanking the whole screen.
+      try {
+        map?.remove();
+      } catch {
+        /* nothing to remove */
+      }
+      if (mapRef.current === map) mapRef.current = null;
+      setMapError(true);
+      return;
+    }
+
+    const created = map;
+    const markerStore = markersRef.current;
     return () => {
       cancelAnimationFrame(raf);
       markerStore.forEach((m) => m.remove());
@@ -399,12 +585,15 @@ export function Geo3DPage() {
       handlesRef.current.forEach((m) => m.remove());
       handlesRef.current = [];
       hoverMarkerRef.current?.remove();
-      map.remove();
-      mapRef.current = null;
+      hoverMarkerRef.current = null;
+      searchMarkerRef.current?.remove();
+      searchMarkerRef.current = null;
+      created.remove();
+      if (mapRef.current === created) mapRef.current = null;
       setMapReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [mapRetry, ready]);
 
   // --- Base layer / view options -----------------------------------------
   useEffect(() => {
@@ -436,6 +625,99 @@ export function Geo3DPage() {
     if (!map || !mapReady) return;
     map.setProjection({ type: globe ? "globe" : "mercator" });
   }, [globe, mapReady]);
+
+  // --- Offline administrative boundaries (cached in IndexedDB) ----------
+  useEffect(() => {
+    if (!ready) return;
+    let cancelled = false;
+    void (async () => {
+      const [gov, del] = await Promise.all([
+        loadAdminBoundaries("governorates"),
+        loadAdminBoundaries("delegations"),
+      ]);
+      if (cancelled) return;
+      setGovData(gov);
+      setDelData(del);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [ready]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (govData)
+      (map.getSource("govbound") as maplibregl.GeoJSONSource | undefined)?.setData(govData as never);
+    if (delData)
+      (map.getSource("delbound") as maplibregl.GeoJSONSource | undefined)?.setData(delData as never);
+  }, [govData, delData, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const v = vis.governorates === false ? "none" : "visible";
+    map.setLayoutProperty("gov-fill", "visibility", v);
+    map.setLayoutProperty("gov-line", "visibility", v);
+    map.setLayoutProperty("gov-label", "visibility", v);
+  }, [vis.governorates, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    map.setLayoutProperty("del-line", "visibility", vis.delegations === false ? "none" : "visible");
+  }, [vis.delegations, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    map.setLayoutProperty("gov-label", "text-field", ["get", lang === "ar" ? "name_ar" : "name"]);
+  }, [lang, mapReady]);
+
+  // --- Offline tile packs --------------------------------------------------
+  const refreshPacks = useCallback(async () => {
+    try {
+      const stats = await getOfflineStorageStats();
+      setPacks(stats.packs);
+      setStorageStats(stats);
+    } catch {
+      setPacks([]);
+      setStorageStats(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshPacks();
+    return () => packAbortRef.current?.abort();
+  }, [refreshPacks]);
+
+  async function downloadPack(pack: OfflineRegionPack) {
+    if (packBusy) return;
+    if (!navigator.onLine) {
+      showToast(t(lang, "needOnline"));
+      return;
+    }
+    const ac = new AbortController();
+    packAbortRef.current = ac;
+    setPackBusy(pack.id);
+    setPackProgress({
+      completed: 0,
+      total: estimatePackTileCount(pack),
+      failed: 0,
+      bytes: 0,
+    });
+    const res = await downloadOfflinePack(pack, setPackProgress, ac.signal);
+    setPackBusy(null);
+    setPackProgress(null);
+    packAbortRef.current = null;
+    if (!res.aborted) showToast(t(lang, res.ok ? "downloadDone" : "downloadFailed"));
+    await refreshPacks();
+  }
+
+  async function removePack(id: string) {
+    await deleteOfflinePack(id);
+    await refreshPacks();
+  }
 
   function toggleTilt() {
     const map = mapRef.current;
@@ -541,6 +823,7 @@ export function Geo3DPage() {
 
   // --- Selection helpers --------------------------------------------------
   const selectFeature = useCallback((ref: FeatureRef | null) => {
+    if (ref) setBoundaryInfo(null);
     setSelected(ref);
     setEditing(false);
     setProfilePts(null);
@@ -575,10 +858,33 @@ export function Geo3DPage() {
     const h = hits[0];
     if (h && h.properties) {
       selectFeature({ kind: h.properties["kind"] as FeatureKind, id: String(h.properties["id"]) });
-    } else {
-      selectFeature(null);
+      return;
     }
+    // No user feature hit: identify the administrative boundary under the
+    // point, delegations (more specific) before governorates.
+    const propsOf = (f: (typeof hits)[number]) =>
+      Object.fromEntries(
+        Object.entries(f.properties ?? {}).map(([k, v]) => [k, String(v ?? "")]),
+      );
+    const delHits = map.queryRenderedFeatures(e.point, { layers: ["del-line"] });
+    if (delHits[0]) {
+      setBoundaryInfo({ level: "delegations", props: propsOf(delHits[0]) });
+      selectFeature(null);
+      return;
+    }
+    const govHits = map.queryRenderedFeatures(e.point, { layers: ["gov-fill", "gov-line"] });
+    if (govHits[0]) {
+      setBoundaryInfo({ level: "governorates", props: propsOf(govHits[0]) });
+      selectFeature(null);
+      return;
+    }
+    setBoundaryInfo(null);
+    selectFeature(null);
   }
+  // Handlers are registered once (map creation effect), so dispatch every
+  // click to the latest render's handler — this must run on every render,
+  // exactly like `live.current` above. Without it clicks are no-ops.
+  onMapClickRef.current = onMapClick;
 
   // --- CRUD ---------------------------------------------------------------
   const nextName = (key: TranslationKey, n: number) => `${t(lang, key)} ${n + 1}`;
@@ -626,7 +932,15 @@ export function Geo3DPage() {
 
   async function finishDraft() {
     const now = Date.now();
-    if (tool === "route" && draft.length >= 2) {
+    // Drop consecutive duplicates (a finishing double-click lands twice on
+    // nearly the same spot) so saved drawings never contain zero-length steps.
+    const cleaned = draft.filter(
+      (p, i) =>
+        i === 0 ||
+        Math.abs(p[0] - draft[i - 1]![0]) > 1e-9 ||
+        Math.abs(p[1] - draft[i - 1]![1]) > 1e-9,
+    );
+    if (tool === "route" && cleaned.length >= 2) {
       const r: GeoRoute = {
         id: uid("rt"),
         name: nextName("g3Path", data.routes.length),
@@ -634,31 +948,38 @@ export function Geo3DPage() {
         category: "general",
         color: "#22d3ee",
         style: "solid",
-        points: draft,
+        points: cleaned,
         createdAt: now,
         updatedAt: now,
       };
       await mutate((d) => ({ ...d, routes: [...d.routes, r] }));
       endDrawing();
       selectFeature({ kind: "route", id: r.id });
-    } else if (tool === "zone" && draft.length >= 3) {
+    } else if (tool === "zone" && cleaned.length >= 3) {
       const z: GeoPolygon = {
         id: uid("pg"),
         name: nextName("g3Zone", data.polygons.length),
         description: "",
         category: "general",
         color: "#3b82f6",
-        points: draft,
+        points: cleaned,
         createdAt: now,
         updatedAt: now,
       };
       await mutate((d) => ({ ...d, polygons: [...d.polygons, z] }));
       endDrawing();
       selectFeature({ kind: "zone", id: z.id });
-    } else if (tool === "measure") {
+    } else if (tool === "measure" && cleaned.length >= 2) {
+      const parts = [`${t(lang, "distance")}: ${formatDistance(routeDistance(cleaned), lang)}`];
+      if (cleaned.length >= 3)
+        parts.push(`${t(lang, "area")}: ${formatArea(polygonAreaSqMeters(cleaned), lang)}`);
+      showToast(parts.join(" · "));
       endDrawing();
     }
   }
+  finishDraftRef.current = () => {
+    void finishDraft();
+  };
 
   function endDrawing() {
     setTool("none");
@@ -668,6 +989,7 @@ export function Geo3DPage() {
   }
 
   function pickTool(next: Tool) {
+    setBoundaryInfo(null);
     setDraft([]);
     setCircleCenter(null);
     setCircleEdge(null);
@@ -942,6 +1264,70 @@ export function Geo3DPage() {
     fitTo(all);
   }
 
+  // --- Search (same behavior as the 2D map: local places, coordinates, online fallback) ---
+  function showSearchPin(lat: number, lng: number, label: string) {
+    const map = mapRef.current;
+    if (!map) return;
+    searchMarkerRef.current?.remove();
+    const el = document.createElement("div");
+    el.style.cssText =
+      "width:18px;height:18px;border-radius:50%;background:rgba(34,211,238,.25);border:3px solid #22d3ee;box-shadow:0 0 0 2px rgba(11,18,32,.8);cursor:pointer;";
+    el.title = label;
+    searchMarkerRef.current = new maplibregl.Marker({ element: el })
+      .setLngLat([lng, lat])
+      .addTo(map);
+  }
+
+  function pickSearchResult(lat: number, lng: number, label: string, zoom = 12) {
+    mapRef.current?.flyTo({ center: [lng, lat], zoom, duration: 900 });
+    showSearchPin(lat, lng, label);
+    setPlaceResults([]);
+    setOnlineResults([]);
+    setSearchQuery("");
+  }
+
+  function onSearchQueryChange(v: string) {
+    setSearchQuery(v);
+    setOnlineResults([]);
+    setPlaceResults(parseCoordinates(v).ok ? [] : searchTunisiaPlaces(v, 6));
+  }
+
+  async function searchLocation() {
+    const q = searchQuery.trim();
+    if (!q) return;
+    const coords = parseCoordinates(q);
+    if (coords.ok) {
+      pickSearchResult(coords.lat, coords.lng, formatDD(coords.lat, coords.lng), 13);
+      return;
+    }
+    if (coords.reason !== "not_coords") {
+      showToast(
+        t(lang, coords.reason === "out_of_range" ? "g3CoordsOutOfRange" : "g3CoordsInvalidDms"),
+      );
+      return;
+    }
+    setPlaceResults(searchTunisiaPlaces(q, 6));
+    if (!navigator.onLine) return;
+    setSearching(true);
+    try {
+      const res = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=5&q=${encodeURIComponent(q)}`,
+        { headers: { Accept: "application/json" } },
+      );
+      const json: unknown = await res.json();
+      setOnlineResults(
+        Array.isArray(json)
+          ? (json as Array<{ display_name: string; lat: string; lon: string }>)
+          : [],
+      );
+    } catch {
+      setOnlineResults([]);
+      showToast(t(lang, "g3SearchUnavailable"));
+    } finally {
+      setSearching(false);
+    }
+  }
+
   function exportKml() {
     const asPolys: GeoPolygon[] = data.circles.map((c) => ({
       id: c.id,
@@ -992,6 +1378,61 @@ export function Geo3DPage() {
         `${t(lang, "kmlImported")}: ${res.markers.length + res.routes.length + res.polygons.length}`,
       );
     }
+  }
+
+  async function onGeoJsonFile(file: globalThis.File | undefined) {
+    if (!file) return;
+    let parsed: ReturnType<typeof parseGeoJson> = null;
+    try {
+      parsed = parseGeoJson(JSON.parse(await file.text()));
+    } catch {
+      parsed = null;
+    }
+    const count = parsed
+      ? parsed.markers.length + parsed.routes.length + parsed.polygons.length
+      : 0;
+    if (!parsed || count === 0) {
+      showToast(t(lang, "g3GeoJsonInvalid"));
+      return;
+    }
+    const saved = await mutate((d) => ({
+      ...d,
+      bookmarks: [...d.bookmarks, ...parsed.markers],
+      routes: [...d.routes, ...parsed.routes],
+      polygons: [...d.polygons, ...parsed.polygons],
+    }));
+    fitTo([
+      ...parsed.markers.map((m): LatLng => [m.lat, m.lng]),
+      ...parsed.routes.flatMap((r) => r.points),
+      ...parsed.polygons.flatMap((p) => p.points),
+    ]);
+    if (saved) showToast(`${t(lang, "g3GeoJsonImported")}: ${count}`);
+  }
+
+  async function onTileArchiveFile(file: globalThis.File | undefined) {
+    if (!file) return;
+    // Assessment gate: MBTiles/PMTiles are not servable by the current
+    // MapLibre architecture, so validate honestly instead of pretending
+    // to import. A structurally valid archive gets a clear "not yet"
+    // message; malformed/oversized files get a clear rejection.
+    const header = await new Promise<ArrayBuffer>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const b64 = String(reader.result).split(",")[1] ?? "";
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        resolve(bytes.buffer);
+      };
+      reader.onerror = () => resolve(new ArrayBuffer(0));
+      reader.readAsDataURL(file.slice(0, 16));
+    });
+    const result = validateTileArchive(file, header);
+    if (!result.ok) {
+      showToast(t(lang, "g3TileArchiveInvalid"));
+      return;
+    }
+    showToast(t(lang, "g3TileArchiveUnsupported"));
   }
 
   // --- HUD ----------------------------------------------------------------
@@ -1123,6 +1564,19 @@ export function Geo3DPage() {
         : selected.kind === "zone"
           ? [...it.points, it.points[0]!]
           : null;
+    const validCoord = (field: "lat" | "lng", v: number) =>
+      Number.isFinite(v) && (field === "lat" ? v >= -90 && v <= 90 : v >= -180 && v <= 180);
+    const commitMarkerCoord = (field: "lat" | "lng", raw: string) => {
+      const v = Number(raw);
+      if (validCoord(field, v)) patchItem(selected, { [field]: v });
+    };
+    const commitPointCoord = (field: "lat" | "lng", idx: number, raw: string) => {
+      const v = Number(raw);
+      if (!validCoord(field, v)) return;
+      patchItem(selected, {
+        points: pts.map((p, i) => (i === idx ? [field === "lat" ? v : p[0], field === "lng" ? v : p[1]] as LatLng : p)),
+      });
+    };
     return (
       <div className="space-y-3">
         <input
@@ -1261,6 +1715,76 @@ export function Geo3DPage() {
             </>
           )}
         </div>
+        {selected.kind === "marker" && (
+          <div className="grid grid-cols-2 gap-2" dir="ltr">
+            <label className="text-xs text-surface-400">
+              {t(lang, "latitude")}
+              <input
+                key={`${it.id}-lat-${it.lat}`}
+                type="number"
+                step="any"
+                defaultValue={it.lat}
+                aria-label={t(lang, "latitude")}
+                onBlur={(e) => commitMarkerCoord("lat", e.currentTarget.value)}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                className={`${fieldCls} mt-1`}
+              />
+            </label>
+            <label className="text-xs text-surface-400">
+              {t(lang, "longitude")}
+              <input
+                key={`${it.id}-lng-${it.lng}`}
+                type="number"
+                step="any"
+                defaultValue={it.lng}
+                aria-label={t(lang, "longitude")}
+                onBlur={(e) => commitMarkerCoord("lng", e.currentTarget.value)}
+                onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                className={`${fieldCls} mt-1`}
+              />
+            </label>
+          </div>
+        )}
+        {(selected.kind === "route" || selected.kind === "zone") && (
+          <div className="space-y-1">
+            <p className="text-xs font-semibold text-surface-400">{t(lang, "g3EditPoints")}</p>
+            {pts.map((p, i) => (
+              <div key={`${i}-${p[0]}-${p[1]}`} className="flex items-center gap-1" dir="ltr">
+                <span className="text-[11px] text-surface-400 w-5 shrink-0 text-center">
+                  {i + 1}
+                </span>
+                <input
+                  type="number"
+                  step="any"
+                  defaultValue={p[0]}
+                  aria-label={`${t(lang, "latitude")} ${i + 1}`}
+                  onBlur={(e) => commitPointCoord("lat", i, e.currentTarget.value)}
+                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                  className="flex-1 min-w-0 glass rounded-lg px-2 py-1 text-xs outline-hidden"
+                />
+                <input
+                  type="number"
+                  step="any"
+                  defaultValue={p[1]}
+                  aria-label={`${t(lang, "longitude")} ${i + 1}`}
+                  onBlur={(e) => commitPointCoord("lng", i, e.currentTarget.value)}
+                  onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                  className="flex-1 min-w-0 glass rounded-lg px-2 py-1 text-xs outline-hidden"
+                />
+                <button
+                  onClick={() =>
+                    patchItem(selected, { points: pts.filter((_, j) => j !== i) })
+                  }
+                  disabled={pts.length <= (selected.kind === "zone" ? 3 : 2)}
+                  className="p-1.5 text-surface-400 hover:text-red-500 disabled:opacity-30 shrink-0"
+                  aria-label={`${t(lang, "delete")} ${i + 1}`}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           {selected.kind !== "marker" && (
             <button
@@ -1334,6 +1858,26 @@ export function Geo3DPage() {
           <div ref={containerRef} data-testid="geo3d-map" className="w-full h-full" />
         </div>
 
+        {/* Map failed to initialize (e.g. WebGL unavailable): explain + retry instead of a blank screen. */}
+        {mapError && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center p-4">
+            <div className="glass rounded-2xl p-4 max-w-sm text-center space-y-3">
+              <p className="text-sm text-surface-600 dark:text-surface-300">
+                {t(lang, "g3MapLoadFailed")}
+              </p>
+              <button
+                onClick={() => {
+                  setMapError(false);
+                  setMapRetry((v) => v + 1);
+                }}
+                className={`${chipCls} justify-center mx-auto text-accent-500`}
+              >
+                {t(lang, "retry")}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Tool bar */}
         <div className="absolute top-3 left-3 right-14 z-10 pointer-events-none">
           <div
@@ -1365,6 +1909,76 @@ export function Geo3DPage() {
               <Layers size={15} />
               {t(lang, "g3Places")}
             </button>
+          </div>
+          <div className="mt-1.5 max-w-sm pointer-events-auto">
+            <div className="flex gap-1.5">
+              <input
+                value={searchQuery}
+                onChange={(e) => onSearchQueryChange(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && void searchLocation()}
+                placeholder={t(lang, "searchLocation")}
+                dir="auto"
+                aria-label={t(lang, "search")}
+                className={`${fieldCls} backdrop-blur`}
+              />
+              <button
+                onClick={() => void searchLocation()}
+                disabled={searching}
+                className="px-3 py-2 rounded-xl bg-accent-600 hover:bg-accent-700 text-white disabled:opacity-50 transition-colors shrink-0 backdrop-blur"
+                aria-label={t(lang, "search")}
+              >
+                {searching ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
+              </button>
+            </div>
+            {(placeResults.length > 0 || onlineResults.length > 0) && (
+              <div className="mt-1.5 glass backdrop-blur-xl rounded-xl p-1.5 space-y-0.5 max-h-56 overflow-y-auto">
+                {placeResults.length > 0 && (
+                  <>
+                    <p className="text-[10px] font-semibold text-surface-400 px-1.5 pt-1">
+                      {t(lang, "offlinePlaces")}
+                    </p>
+                    {placeResults.map((p) => (
+                      <button
+                        key={p.id}
+                        onClick={() =>
+                          pickSearchResult(p.lat, p.lng, lang === "ar" ? p.nameAr : p.nameFr, p.zoom)
+                        }
+                        className="w-full text-start text-xs px-2 py-1.5 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors"
+                      >
+                        <span className="font-medium">
+                          {lang === "ar" ? p.nameAr : p.nameFr}
+                        </span>
+                        <span className="text-surface-400">
+                          {" "}
+                          — {lang === "ar" ? p.governorateAr : p.governorateFr}
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
+                {onlineResults.length > 0 && (
+                  <>
+                    <p className="text-[10px] font-semibold text-surface-400 px-1.5 pt-1">
+                      {t(lang, "onlineResults")}
+                    </p>
+                    {onlineResults.map((r, i) => (
+                      <button
+                        key={i}
+                        onClick={() => {
+                          const lat = parseFloat(r.lat);
+                          const lng = parseFloat(r.lon);
+                          if (Number.isFinite(lat) && Number.isFinite(lng))
+                            pickSearchResult(lat, lng, r.display_name.split(",")[0] ?? r.display_name);
+                        }}
+                        className="w-full text-start text-xs px-2 py-1.5 rounded-lg hover:bg-surface-100 dark:hover:bg-surface-800/60 transition-colors"
+                      >
+                        {r.display_name}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
           </div>
           {draftHud && (
             <div className="mt-1.5 flex items-center gap-2 pointer-events-auto">
@@ -1415,6 +2029,46 @@ export function Geo3DPage() {
             ? `${formatDD(cursor.lat, cursor.lng, 5)}${cursor.ele !== null ? ` · ${Math.round(cursor.ele)} m` : ""}`
             : t(lang, "g3Coords")}
         </div>
+
+        {/* Identified administrative boundary */}
+        {boundaryInfo && (
+          <div className="absolute bottom-16 left-2 z-20 glass backdrop-blur-xl rounded-xl p-3 pe-8 max-w-[250px] text-xs space-y-1">
+            <button
+              onClick={() => setBoundaryInfo(null)}
+              className="absolute top-1.5 end-1.5 p-1 text-surface-400 hover:text-accent-500"
+              aria-label={t(lang, "cancel")}
+            >
+              <X size={13} />
+            </button>
+            <p className="font-semibold text-sm">
+              {lang === "ar"
+                ? boundaryInfo.props["name_ar"] || boundaryInfo.props["name"]
+                : boundaryInfo.props["name"]}
+            </p>
+            <p className="text-[10px] text-accent-500 font-semibold">
+              {t(lang, boundaryInfo.level === "governorates" ? "layerGovernorates" : "layerDelegations")}
+            </p>
+            {boundaryInfo.props["pcode"] && (
+              <p dir="ltr" className="text-start text-surface-400">
+                {boundaryInfo.props["pcode"]}
+              </p>
+            )}
+            {boundaryInfo.level === "governorates" && boundaryInfo.props["region"] && (
+              <p className="text-surface-400">
+                {lang === "ar"
+                  ? boundaryInfo.props["region_ar"] || boundaryInfo.props["region"]
+                  : boundaryInfo.props["region"]}
+              </p>
+            )}
+            {boundaryInfo.level === "delegations" && boundaryInfo.props["governorate"] && (
+              <p className="text-surface-400">
+                {lang === "ar"
+                  ? boundaryInfo.props["governorate_ar"] || boundaryInfo.props["governorate"]
+                  : boundaryInfo.props["governorate"]}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Side / bottom panel */}
         {tab && (
@@ -1483,6 +2137,8 @@ export function Geo3DPage() {
                         ["routes", "layerRoutes"],
                         ["polygons", "layerPolygons"],
                         ["tunisiaOverlay", "layerTunisia"],
+                        ["governorates", "layerGovernorates"],
+                        ["delegations", "layerDelegations"],
                       ] as Array<[keyof typeof vis, TranslationKey]>
                     ).map(([k, label]) => (
                       <button
@@ -1493,6 +2149,107 @@ export function Geo3DPage() {
                         {vis[k] ? <Eye size={14} /> : <EyeOff size={14} />}
                         {t(lang, label)}
                       </button>
+                    ))}
+                  </div>
+                  <p className="text-[10px] text-surface-400">{t(lang, "g3BoundariesSource")}</p>
+                  <div className="space-y-2 border-t border-surface-200/40 dark:border-surface-700/40 pt-3">
+                    <p className="text-xs font-semibold text-surface-400">{t(lang, "offlineMaps")}</p>
+                    <p className="text-[11px] text-surface-400">{t(lang, "g3OfflineHint")}</p>
+                    {storageStats && storageStats.totalTiles > 0 && (
+                      <div className="text-[11px] text-surface-400 space-y-0.5">
+                        {Object.entries(storageStats.layers).map(([layer, s]) =>
+                          s ? (
+                            <p key={layer} dir="ltr" className="text-start">
+                              {layer}: {s.tiles} · {formatByteSize(s.bytes)}
+                            </p>
+                          ) : null,
+                        )}
+                        {storageStats.runtime.tiles > 0 && (
+                          <p>
+                            {t(lang, "g3RuntimeTiles")}:{" "}
+                            <span dir="ltr">
+                              {storageStats.runtime.tiles} · {formatByteSize(storageStats.runtime.bytes)}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {(
+                      [
+                        { title: t(lang, "offlineMaps"), list: OFFLINE_REGION_PACKS, dem: false },
+                        { title: t(lang, "g3DemPacks"), list: DEM_REGION_PACKS, dem: true },
+                      ] as Array<{ title: string; list: OfflineRegionPack[]; dem: boolean }>
+                    ).map((section) => (
+                      <div key={section.title} className="space-y-2">
+                        {section.dem && (
+                          <p className="text-xs font-semibold text-surface-400">{section.title}</p>
+                        )}
+                        {section.list.map((pack) => {
+                          const meta = packs.find((x) => x.packId === pack.id);
+                          const isBusy = packBusy === pack.id;
+                          return (
+                            <div key={pack.id} className="glass rounded-xl p-2.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-medium">
+                                    {lang === "ar" ? pack.nameAr : pack.nameFr}
+                                  </p>
+                                  <p className="text-[11px] text-surface-400">
+                                    {meta
+                                      ? `${t(lang, meta.complete === false ? "downloadIncomplete" : "downloaded")} · ${meta.tileCount} ${t(lang, "tiles")} · ${formatByteSize(meta.sizeBytes)}`
+                                      : section.dem
+                                        ? `${t(lang, "approxTiles")} ${estimatePackTileCount(pack)} ${t(lang, "tiles")} · ~${formatByteSize(estimateDemPackBytes(pack))}`
+                                        : `${t(lang, "approxTiles")} ${estimatePackTileCount(pack)} ${t(lang, "tiles")}`}
+                                  </p>
+                                </div>
+                                <div className="flex gap-1 shrink-0">
+                                  {isBusy ? (
+                                    <button
+                                      onClick={() => packAbortRef.current?.abort()}
+                                      className="px-2.5 py-1.5 rounded-lg text-xs glass hover:text-red-500"
+                                    >
+                                      {t(lang, "cancel")}
+                                    </button>
+                                  ) : (
+                                    <button
+                                      onClick={() => void downloadPack(pack)}
+                                      disabled={!!packBusy}
+                                      className="px-2.5 py-1.5 rounded-lg text-xs bg-accent-600 hover:bg-accent-700 text-white disabled:opacity-50"
+                                    >
+                                      {t(lang, "download")}
+                                    </button>
+                                  )}
+                                  {meta && !isBusy && (
+                                    <button
+                                      onClick={() => setPackToDelete(pack.id)}
+                                      className="p-1.5 text-surface-400 hover:text-red-500"
+                                      aria-label={t(lang, "delete")}
+                                    >
+                                      <Trash2 size={14} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              {isBusy && packProgress && (
+                                <div className="mt-2">
+                                  <div className="h-1.5 rounded-full bg-surface-200 dark:bg-surface-800 overflow-hidden">
+                                    <div
+                                      className="h-full bg-accent-500 transition-all"
+                                      style={{
+                                        width: `${packProgress.total ? (packProgress.completed / packProgress.total) * 100 : 0}%`,
+                                      }}
+                                    />
+                                  </div>
+                                  <p className="text-[10px] text-surface-400 mt-1" dir="ltr">
+                                    {packProgress.completed}/{packProgress.total} ·{" "}
+                                    {formatByteSize(packProgress.bytes)}
+                                  </p>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
                     ))}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
@@ -1601,7 +2358,41 @@ export function Geo3DPage() {
                       <Download size={14} />
                       {t(lang, "kmlExport")}
                     </button>
+                    <button
+                      onClick={() => geoJsonInputRef.current?.click()}
+                      className={`${chipCls} justify-center col-span-2`}
+                    >
+                      <Upload size={14} />
+                      {t(lang, "g3GeoJsonImport")}
+                    </button>
+                    <button
+                      onClick={() => tileArchiveInputRef.current?.click()}
+                      className={`${chipCls} justify-center col-span-2`}
+                    >
+                      <Upload size={14} />
+                      {t(lang, "g3TileArchiveImport")}
+                    </button>
                   </div>
+                  <input
+                    ref={tileArchiveInputRef}
+                    type="file"
+                    accept=".pmtiles,.mbtiles"
+                    className="hidden"
+                    onChange={(e) => {
+                      void onTileArchiveFile(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                  <input
+                    ref={geoJsonInputRef}
+                    type="file"
+                    accept=".geojson,application/geo+json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      void onGeoJsonFile(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
                   <input
                     ref={kmlInputRef}
                     type="file"
@@ -1645,6 +2436,16 @@ export function Geo3DPage() {
             else removeFolder(confirmDel.folderId);
           }
           setConfirmDel(null);
+        }}
+      />
+      <ConfirmDialog
+        open={packToDelete !== null}
+        title={t(lang, "confirmDelete")}
+        message={t(lang, "confirmDeleteItem")}
+        onCancel={() => setPackToDelete(null)}
+        onConfirm={() => {
+          if (packToDelete) void removePack(packToDelete);
+          setPackToDelete(null);
         }}
       />
       <span className="sr-only">{selected ? nameOf(selected) : ""}</span>

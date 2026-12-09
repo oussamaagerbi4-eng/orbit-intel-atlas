@@ -144,11 +144,23 @@ export interface GeoLayerVisibility {
   polygons: boolean;
   tunisiaOverlay: boolean;
   customMaps: boolean;
+  /** Optional for backward compatibility with older saved records (undefined = visible). */
+  governorates?: boolean | undefined;
+  delegations?: boolean | undefined;
+}
+
+/** Last 3D-map camera position, restored when returning to Geo3D. Center is [lng, lat]. */
+export interface GeoCamera {
+  center: [number, number];
+  zoom: number;
+  pitch?: number;
+  bearing?: number;
 }
 
 export interface GeoSettings {
   baseLayer: MapBaseLayer;
   visibility: GeoLayerVisibility;
+  camera?: GeoCamera | undefined;
 }
 
 export interface AppData {
@@ -176,6 +188,8 @@ export const DEFAULT_GEO_SETTINGS: GeoSettings = {
     polygons: true,
     tunisiaOverlay: true,
     customMaps: true,
+    governorates: true,
+    delegations: true,
   },
 };
 
@@ -194,6 +208,29 @@ const DEFAULT_DATA: AppData = {
   theme: 'dark',
 };
 
+function validCamera(cam: GeoCamera | undefined): GeoCamera | undefined {
+  if (!cam || !Array.isArray(cam.center) || cam.center.length !== 2) return undefined;
+  const [lng, lat] = cam.center;
+  if (
+    !Number.isFinite(lng) ||
+    !Number.isFinite(lat) ||
+    lng < -180 ||
+    lng > 180 ||
+    lat < -90 ||
+    lat > 90 ||
+    !Number.isFinite(cam.zoom) ||
+    cam.zoom < 0 ||
+    cam.zoom > 22
+  ) {
+    return undefined;
+  }
+  const out: GeoCamera = { center: [lng, lat], zoom: cam.zoom };
+  if (typeof cam.pitch === "number" && Number.isFinite(cam.pitch) && cam.pitch >= 0 && cam.pitch <= 85)
+    out.pitch = cam.pitch;
+  if (typeof cam.bearing === "number" && Number.isFinite(cam.bearing)) out.bearing = cam.bearing;
+  return out;
+}
+
 export async function loadAppData(): Promise<AppData> {
   const stored = await getData<Partial<AppData>>(APP_KEY);
   return {
@@ -210,6 +247,9 @@ export async function loadAppData(): Promise<AppData> {
         ...DEFAULT_GEO_SETTINGS.visibility,
         ...(stored?.geoSettings?.visibility ?? {}),
       },
+      // Camera is optional and self-validating: older records/backups have
+      // none, malformed values fall back to the default view.
+      camera: validCamera(stored?.geoSettings?.camera),
     },
   };
 }

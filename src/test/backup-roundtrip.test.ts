@@ -16,6 +16,7 @@ import {
   putData,
   putFileBlob,
 } from "@/lib/fileStore";
+import { loadAppData } from "@/lib/dataStore";
 import {
   getFileIntegrityReport,
   listStoredFiles,
@@ -168,5 +169,40 @@ describe("backup round-trip against a real IndexedDB (fake-indexeddb)", () => {
   it("clean library reports no integrity issues", async () => {
     await seedLibrary();
     await expect(getFileIntegrityReport()).resolves.toEqual({ missing: [], orphans: [] });
+  });
+});
+
+describe("saved Geo3D camera loading", () => {
+  it("preserves a valid camera from stored app data", async () => {
+    await putData("appData", {
+      geoSettings: {
+        baseLayer: "aerial",
+        visibility: { markers: true, routes: true, polygons: true, tunisiaOverlay: true, customMaps: true },
+        camera: { center: [10.5, 36.8], zoom: 9.25, pitch: 40, bearing: 15 },
+      },
+    });
+    const data = await loadAppData();
+    expect(data.geoSettings.camera).toEqual({
+      center: [10.5, 36.8],
+      zoom: 9.25,
+      pitch: 40,
+      bearing: 15,
+    });
+  });
+
+  it("drops malformed camera values instead of breaking map startup", async () => {
+    await putData("appData", {
+      geoSettings: { camera: { center: [999, 999], zoom: 99, pitch: 500 } },
+    });
+    const data = await loadAppData();
+    expect(data.geoSettings.camera).toBeUndefined();
+  });
+
+  it("older records without a camera still load with defaults", async () => {
+    await putData("appData", { language: "fr", theme: "light" });
+    const data = await loadAppData();
+    expect(data.language).toBe("fr");
+    expect(data.geoSettings.camera).toBeUndefined();
+    expect(data.geoSettings.baseLayer).toBe("standard");
   });
 });

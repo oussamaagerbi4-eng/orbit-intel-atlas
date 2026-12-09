@@ -1310,7 +1310,7 @@ function OfflineMapsModal({ open, onClose, onChanged }: { open: boolean; onClose
                   <p className="text-[11px] text-surface-400">{lang === 'ar' ? p.descAr : p.descFr}</p>
                   <p className="text-[11px] text-surface-400 mt-0.5">
                     {meta
-                      ? `${t(lang, 'downloaded')} · ${meta.tileCount} ${t(lang, 'tiles')} · ${formatByteSize(meta.sizeBytes)}`
+                      ? `${t(lang, meta.complete === false ? 'downloadIncomplete' : 'downloaded')} · ${meta.tileCount} ${t(lang, 'tiles')} · ${formatByteSize(meta.sizeBytes)}`
                       : `${t(lang, 'approxTiles')} ${estimates[p.id] ?? 0} ${t(lang, 'tiles')}`}
                   </p>
                 </div>

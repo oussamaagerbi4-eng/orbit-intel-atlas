@@ -8,6 +8,7 @@ import {
 } from "@/lib/elevation";
 import { buildGeoJson, circleArea, circleRing, destinationPoint, isVisible } from "@/lib/geo3d";
 import { haversineDistance } from "@/lib/geo";
+import { parseGeoJson, validateTileArchive } from "@/lib/geoImport";
 
 describe("elevation helpers", () => {
   it("decodes Terrarium pixels to meters", () => {
@@ -131,5 +132,105 @@ describe("geo3d helpers", () => {
     expect(gj.lines.features[0]!.properties.selected).toBe(1);
     expect(gj.zones.features).toHaveLength(2);
     expect(gj.lines.features[0]!.geometry.coordinates[0]).toEqual([1, 1]); // [lng, lat]
+  });
+});
+
+describe("GeoJSON import", () => {
+  it("converts points, lines and polygons, skipping invalid coordinates", () => {
+    const parsed = parseGeoJson({
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          properties: { name: "Tunis" },
+          geometry: { type: "Point", coordinates: [10.18, 36.8] },
+        },
+        {
+          type: "Feature",
+          properties: { name: "Bad" },
+          geometry: { type: "Point", coordinates: [999, 999] },
+        },
+        {
+          type: "Feature",
+          properties: { name: "Road" },
+          geometry: {
+            type: "LineString",
+            coordinates: [
+              [10.18, 36.8],
+              [10.18, 36.8],
+              [10.28, 36.9],
+            ],
+          },
+        },
+        {
+          type: "Feature",
+          properties: { name: "Zone" },
+          geometry: {
+            type: "Polygon",
+            coordinates: [
+              [
+                [10, 36],
+                [10.1, 36],
+                [10.1, 36.1],
+                [10, 36.1],
+                [10, 36],
+              ],
+            ],
+          },
+        },
+      ],
+    });
+    expect(parsed?.markers).toHaveLength(1);
+    expect(parsed?.markers[0]).toMatchObject({ name: "Tunis", lat: 36.8, lng: 10.18 });
+    expect(parsed?.routes).toHaveLength(1);
+    expect(parsed?.routes[0]?.points).toEqual([
+      [36.8, 10.18],
+      [36.9, 10.28],
+    ]);
+    expect(parsed?.polygons).toHaveLength(1);
+    expect(parsed?.polygons[0]?.points).toHaveLength(4); // closing duplicate dropped
+  });
+
+  it("rejects non-GeoJSON input and accepts a bare geometry", () => {
+    expect(parseGeoJson({ hello: 1 })).toBeNull();
+    expect(parseGeoJson(null)).toBeNull();
+    const bare = parseGeoJson({ type: "Point", coordinates: [9.5, 33.9] });
+    expect(bare?.markers).toHaveLength(1);
+    expect(bare?.markers[0]).toMatchObject({ lat: 33.9, lng: 9.5 });
+  });
+});
+
+describe("tile archive validation (MBTiles/PMTiles gate)", () => {
+  const bytes = (str: string) => new TextEncoder().encode(str).buffer as ArrayBuffer;
+
+  it("accepts structurally valid PMTiles and MBTiles headers", () => {
+    expect(validateTileArchive({ name: "tn.pmtiles", size: 1024 }, bytes("PMTiles\0\0\0\0\0\0\0\0\0"))).toEqual({
+      ok: true,
+      format: "pmtiles",
+      size: 1024,
+    });
+    expect(validateTileArchive({ name: "tn.mbtiles", size: 2048 }, bytes("SQLite format 3\0"))).toEqual({
+      ok: true,
+      format: "mbtiles",
+      size: 2048,
+    });
+  });
+
+  it("rejects bad headers, unknown extensions, empty and oversized files", () => {
+    expect(validateTileArchive({ name: "tn.pmtiles", size: 10 }, bytes("NOPE......"))).toMatchObject({
+      ok: false,
+      reason: "bad-header",
+    });
+    expect(validateTileArchive({ name: "tn.zip", size: 10 }, bytes("PMTiles"))).toMatchObject({
+      ok: false,
+      reason: "unsupported-format",
+    });
+    expect(validateTileArchive({ name: "tn.pmtiles", size: 0 }, bytes("PMTiles"))).toMatchObject({
+      ok: false,
+      reason: "empty",
+    });
+    expect(
+      validateTileArchive({ name: "tn.mbtiles", size: 300 * 1024 * 1024 }, bytes("SQLite format 3\0")),
+    ).toMatchObject({ ok: false, reason: "too-large" });
   });
 });
