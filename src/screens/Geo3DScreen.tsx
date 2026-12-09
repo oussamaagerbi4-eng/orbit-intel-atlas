@@ -976,7 +976,7 @@ export function Geo3DPage() {
       showToast(t(lang, res.error === "no_features" ? "kmlNothing" : "kmlInvalid"));
       return;
     }
-    await mutate((d) => ({
+    const saved = await mutate((d) => ({
       ...d,
       bookmarks: [...d.bookmarks, ...res.markers],
       routes: [...d.routes, ...res.routes],
@@ -987,9 +987,11 @@ export function Geo3DPage() {
       ...res.routes.flatMap((r) => r.points),
       ...res.polygons.flatMap((p) => p.points),
     ]);
-    showToast(
-      `${t(lang, "kmlImported")}: ${res.markers.length + res.routes.length + res.polygons.length}`,
-    );
+    if (saved) {
+      showToast(
+        `${t(lang, "kmlImported")}: ${res.markers.length + res.routes.length + res.polygons.length}`,
+      );
+    }
   }
 
   // --- HUD ----------------------------------------------------------------

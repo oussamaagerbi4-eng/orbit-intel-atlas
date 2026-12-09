@@ -183,7 +183,8 @@ export function FileBrowser({
       scope: module,
       createdAt: Date.now(),
     };
-    await mutate((d) => ({ ...d, folders: [...d.folders, folder] }));
+    const saved = await mutate((d) => ({ ...d, folders: [...d.folders, folder] }));
+    if (!saved) return;
     showToast(t(lang, 'folderCreated'));
     setFolderName('');
     setNewFolderOpen(false);

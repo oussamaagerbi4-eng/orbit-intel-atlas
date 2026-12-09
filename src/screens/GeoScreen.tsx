@@ -537,12 +537,13 @@ export function GeoPage() {
     if (!f || !f.name.trim()) return;
     const now = Date.now();
     if (f.id) {
-      await mutate((d) => ({
+      const saved = await mutate((d) => ({
         ...d,
         bookmarks: d.bookmarks.map((x) =>
           x.id === f.id ? { ...x, name: f.name.trim(), note: f.note, category: f.category, icon: f.icon, color: f.color, updatedAt: now } : x
         ),
       }));
+      if (!saved) return;
     } else {
       const b: MapBookmark = {
         id: uid('bm'),
@@ -557,7 +558,8 @@ export function GeoPage() {
         color: f.color,
         updatedAt: now,
       };
-      await mutate((d) => ({ ...d, bookmarks: [...d.bookmarks, b] }));
+      const saved = await mutate((d) => ({ ...d, bookmarks: [...d.bookmarks, b] }));
+      if (!saved) return;
       showToast(t(lang, 'bookmarkAdded'));
     }
     setMarkerForm(null);
@@ -622,7 +624,7 @@ export function GeoPage() {
       showToast(t(lang, res.error === 'no_features' ? 'kmlNothing' : 'kmlInvalid'));
       return;
     }
-    await mutate((d) => ({
+    const saved = await mutate((d) => ({
       ...d,
       bookmarks: [...d.bookmarks, ...res.markers],
       routes: [...d.routes, ...res.routes],
@@ -634,7 +636,7 @@ export function GeoPage() {
       ...res.polygons.flatMap((p) => p.points),
     ];
     if (all.length) mapRef.current?.fitBounds(L.latLngBounds(all), { padding: [30, 30], maxZoom: 14 });
-    showToast(`${t(lang, 'kmlImported')}: ${res.markers.length + res.routes.length + res.polygons.length}`);
+    if (saved) showToast(`${t(lang, 'kmlImported')}: ${res.markers.length + res.routes.length + res.polygons.length}`);
   }
 
   // --- Custom image maps (now kept on the device) ---
@@ -677,7 +679,8 @@ export function GeoPage() {
       ],
       createdAt: Date.now(),
     };
-    await mutate((d) => ({ ...d, customMaps: [...d.customMaps, m] }));
+    const saved = await mutate((d) => ({ ...d, customMaps: [...d.customMaps, m] }));
+    if (!saved) return;
     setMapImportOpen(false);
     setMapName('');
     setPendingMapFile(null);

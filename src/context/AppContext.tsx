@@ -4,11 +4,13 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { DEFAULT_GEO_SETTINGS, loadAppData, saveAppData, uid, type AppData, type ActivityEntry } from '@/lib/dataStore';
 import { listStoredFiles, saveStoredFiles, type StoredFile } from '@/lib/fileService';
+import { t } from '@/lib/i18n';
 
 interface AppContextValue {
   ready: boolean;
@@ -16,8 +18,8 @@ interface AppContextValue {
   files: StoredFile[];
   setTheme: (t: 'dark' | 'light') => void;
   setLanguage: (l: 'ar' | 'fr') => void;
-  mutate: (fn: (d: AppData) => AppData) => Promise<void>;
-  setFiles: (fn: (f: StoredFile[]) => StoredFile[]) => Promise<void>;
+  mutate: (fn: (d: AppData) => AppData) => Promise<boolean>;
+  setFiles: (fn: (f: StoredFile[]) => StoredFile[]) => Promise<boolean>;
   logActivity: (kind: ActivityEntry['kind'], title: string, detail: string) => Promise<void>;
   toast: string | null;
   showToast: (msg: string) => void;
@@ -37,11 +39,68 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [files, setFilesState] = useState<StoredFile[]>([]);
   const [toast, setToast] = useState<string | null>(null);
 
+  // The refs hold the authoritative in-memory snapshot. They are updated
+  // synchronously so consecutive mutate() calls build on each other instead of
+  // racing against React's deferred state updates.
+  const dataRef = useRef<AppData | null>(null);
+  const filesRef = useRef<StoredFile[]>([]);
+
+  // Writes are appended to a queue so two rapid updates cannot interleave and
+  // overwrite each other in IndexedDB.
+  const dataWriteQueue = useRef<Promise<void>>(Promise.resolve());
+  const filesWriteQueue = useRef<Promise<void>>(Promise.resolve());
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((current) => (current === msg ? null : current)), 2600);
+  }, []);
+
+  const notifySaveFailure = useCallback(() => {
+    const lang = dataRef.current?.language ?? 'ar';
+    showToast(t(lang, 'saveFailed'));
+  }, [showToast]);
+
+  const persistData = useCallback(
+    (snapshot: AppData): Promise<boolean> => {
+      const write = dataWriteQueue.current.then(async () => {
+        try {
+          await saveAppData(snapshot);
+          return true;
+        } catch {
+          notifySaveFailure();
+          return false;
+        }
+      });
+      dataWriteQueue.current = write.then(() => undefined);
+      return write;
+    },
+    [notifySaveFailure]
+  );
+
+  const persistFiles = useCallback(
+    (snapshot: StoredFile[]): Promise<boolean> => {
+      const write = filesWriteQueue.current.then(async () => {
+        try {
+          await saveStoredFiles(snapshot);
+          return true;
+        } catch {
+          notifySaveFailure();
+          return false;
+        }
+      });
+      filesWriteQueue.current = write.then(() => undefined);
+      return write;
+    },
+    [notifySaveFailure]
+  );
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const [d, f] = await Promise.all([loadAppData(), listStoredFiles()]);
       if (cancelled) return;
+      dataRef.current = d;
+      filesRef.current = f;
       setData(d);
       setFilesState(f);
       document.documentElement.classList.toggle('dark', d.theme === 'dark');
@@ -55,31 +114,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const mutate = useCallback(
-    async (fn: (d: AppData) => AppData) => {
-      setData((prev) => {
-        if (!prev) return prev;
-        const next = fn(prev);
-        void saveAppData(next);
-        return next;
-      });
-      await new Promise((r) => setTimeout(r, 0));
+    (fn: (d: AppData) => AppData): Promise<boolean> => {
+      const prev = dataRef.current;
+      if (!prev) return Promise.resolve(false);
+      const next = fn(prev);
+      dataRef.current = next;
+      setData(next);
+      return persistData(next);
     },
-    []
+    [persistData]
   );
 
-  const setFiles = useCallback(async (fn: (f: StoredFile[]) => StoredFile[]) => {
-    setFilesState((prev) => {
-      const next = fn(prev);
-      void saveStoredFiles(next);
-      return next;
-    });
-    await new Promise((r) => setTimeout(r, 0));
-  }, []);
+  const setFiles = useCallback(
+    (fn: (f: StoredFile[]) => StoredFile[]): Promise<boolean> => {
+      const next = fn(filesRef.current);
+      filesRef.current = next;
+      setFilesState(next);
+      return persistFiles(next);
+    },
+    [persistFiles]
+  );
 
   const setTheme = useCallback(
-    (t: 'dark' | 'light') => {
-      document.documentElement.classList.toggle('dark', t === 'dark');
-      void mutate((d) => ({ ...d, theme: t }));
+    (theme: 'dark' | 'light') => {
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+      void mutate((d) => ({ ...d, theme }));
     },
     [mutate]
   );
@@ -102,11 +161,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [mutate]
   );
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(null), 2600);
-  }, []);
 
   const value = useMemo<AppContextValue>(
     () => ({

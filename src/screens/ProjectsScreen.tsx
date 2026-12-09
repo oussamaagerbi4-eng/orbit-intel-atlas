@@ -91,12 +91,13 @@ export function ProjectsPage() {
     return list;
   }, [data.projects, query, statusFilter]);
 
-  function saveProject(p: Project) {
-    void mutate((d) => {
+  async function saveProject(p: Project) {
+    const saved = await mutate((d) => {
       const exists = d.projects.some((x) => x.id === p.id);
       const next = exists ? d.projects.map((x) => (x.id === p.id ? p : x)) : [p, ...d.projects];
       return { ...d, projects: next };
     });
+    if (!saved) return;
     showToast(editing ? t(lang, 'projectUpdated') : t(lang, 'projectCreated'));
     void logActivity(editing ? 'update' : 'create', p.name, t(lang, 'projectDetails'));
     setEditorOpen(false);
@@ -333,9 +334,10 @@ export function ProjectsPage() {
         open={!!deleteTarget}
         title={t(lang, 'deleteProject')}
         message={`${t(lang, 'confirmProjectDelete')} — ${deleteTarget?.name || ''}`}
-        onConfirm={() => {
+        onConfirm={async () => {
           if (!deleteTarget) return;
-          void mutate((d) => ({ ...d, projects: d.projects.filter((x) => x.id !== deleteTarget.id) }));
+          const saved = await mutate((d) => ({ ...d, projects: d.projects.filter((x) => x.id !== deleteTarget.id) }));
+          if (!saved) return;
           showToast(t(lang, 'projectDeleted'));
           setDeleteTarget(null);
         }}
