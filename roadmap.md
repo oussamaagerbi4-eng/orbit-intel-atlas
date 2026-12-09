@@ -1,5 +1,9 @@
 # TIU UX Corrections & Geo Intelligence Upgrade
 
+## Saved change history
+- [x] Add an offline saved-commit history page with dates, affected modules and exact file paths.
+- [x] Verify navigation, search, Arabic/French and mobile/desktop display.
+
 - [x] Part 1: Mobile UX — disabled accidental long-press text selection on non-editable UI while preserving inputs, textareas, notes, and document text; verified published badge status (no badge in TIU code; platform badge requires Pro+ plan to hide)
 - [ ] Part 2: Geo Core Stability — map appearance decoupled from global Dark/Light theme in CSS; Leaflet lifecycle & persisted base style wiring in GeoScreen still pending
 - [ ] Part 3: Advanced Geographic Tools — pure libraries implemented (`src/lib/geo.ts`, `src/lib/tunisiaData.ts`); GeoScreen UI, marker/route modals, vertex editing, and measurement HUD still pending

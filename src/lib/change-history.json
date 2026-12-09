@@ -1,0 +1,471 @@
+{
+  "capturedAt": "2026-12-09T23:02:16.854015+00:00",
+  "entries": [
+    {
+      "id": "965cb49ca31e2b3f631e6057f546f9a9019bc917",
+      "shortId": "965cb49",
+      "date": "2026-12-09T23:49:02+01:00",
+      "subject": "Merge remote-tracking branch 'origin/main' into feat/geo3d",
+      "merge": true,
+      "files": [
+        "bun.lock"
+      ]
+    },
+    {
+      "id": "e238256e6f45a782c9bbc82ff091a21970c55fde",
+      "shortId": "e238256",
+      "date": "2026-12-09T22:29:49Z",
+      "subject": "Sync bun.lock with the committed maplibre-gl dependency",
+      "merge": false,
+      "files": [
+        "bun.lock"
+      ]
+    },
+    {
+      "id": "cc09878ded025aa2f5a5c4df6757da9c619d9558",
+      "shortId": "cc09878",
+      "date": "2026-12-09T22:46:57+01:00",
+      "subject": "feat(geo): add Geo2D circle and visibility parity",
+      "merge": false,
+      "files": [
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo2d-map.test.tsx"
+      ]
+    },
+    {
+      "id": "b26069c58d9fa5b38495c7187a46067a8a21a96c",
+      "shortId": "b26069c",
+      "date": "2026-12-09T22:27:49+01:00",
+      "subject": "feat(geo): add configurable measurement units",
+      "merge": false,
+      "files": [
+        "src/components/ElevationProfile.tsx",
+        "src/components/MeasurementUnitSettings.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/geo.ts",
+        "src/lib/i18n.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/backup-roundtrip.test.ts",
+        "src/test/geo.test.ts",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/measurement-units.test.tsx"
+      ]
+    },
+    {
+      "id": "3e7309fea951a7d5a675d377e9a4f58899dd86d7",
+      "shortId": "3e7309f",
+      "date": "2026-12-09T21:29:11+01:00",
+      "subject": "fix: enforce Geo3D source zoom ceiling",
+      "merge": false,
+      "files": [
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d-map.test.tsx"
+      ]
+    },
+    {
+      "id": "0eadc4d58d00f786914526477746b39f97806762",
+      "shortId": "0eadc4d",
+      "date": "2026-12-09T20:39:39+01:00",
+      "subject": "feat: complete advanced offline geo intelligence",
+      "merge": false,
+      "files": [
+        "public/geo/SOURCES.md",
+        "public/geo/tunisia-delegations.geojson",
+        "public/geo/tunisia-governorates.geojson",
+        "src/lib/adminBoundaries.ts",
+        "src/lib/dataStore.ts",
+        "src/lib/elevation.ts",
+        "src/lib/geoImport.ts",
+        "src/lib/i18n.ts",
+        "src/lib/offlineProtocol.ts",
+        "src/lib/offlineTiles.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/backup-roundtrip.test.ts",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/geo3d.test.ts",
+        "src/test/offline-packs.test.ts",
+        "src/test/offline-protocol.test.ts"
+      ]
+    },
+    {
+      "id": "b946333415c37f3dc6ab4b554e8d7daef2780896",
+      "shortId": "b946333",
+      "date": "2026-12-09T19:17:59+01:00",
+      "subject": "feat: complete data safety and backup recovery",
+      "merge": false,
+      "files": [
+        "package-lock.json",
+        "package.json",
+        "src/lib/backup.ts",
+        "src/lib/fileService.ts",
+        "src/lib/fileStore.ts",
+        "src/lib/i18n.ts",
+        "src/screens/SettingsScreen.tsx",
+        "src/test/backup-roundtrip.test.ts",
+        "src/test/backup.test.ts",
+        "src/test/fileStore-restore.test.ts",
+        "src/test/settings-backup.test.tsx"
+      ]
+    },
+    {
+      "id": "2872b790f73fb202f39cab4a7eb9172d679cee33",
+      "shortId": "2872b79",
+      "date": "2026-12-09T17:02:46+01:00",
+      "subject": "fix: make persistence operations reliable",
+      "merge": false,
+      "files": [
+        "src/components/FileBrowser.tsx",
+        "src/context/AppContext.tsx",
+        "src/lib/i18n.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/screens/ProjectsScreen.tsx",
+        "src/test/persistence.test.tsx"
+      ]
+    },
+    {
+      "id": "087bc727683555c6e4fe7509c3f250ac2f3ce21a",
+      "shortId": "087bc72",
+      "date": "2026-12-09T01:19:16+01:00",
+      "subject": "Merge pull request #1 from oussamaagerbi4-eng/backup-before-geo3d",
+      "merge": true,
+      "files": [
+        "package-lock.json",
+        "package.json",
+        "src/components/ElevationProfile.tsx",
+        "src/components/Shell.tsx",
+        "src/context/AppContext.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/elevation.ts",
+        "src/lib/geo3d.ts",
+        "src/lib/i18n.ts",
+        "src/lib/pages.ts",
+        "src/routeTree.gen.ts",
+        "src/routes/geo3d.tsx",
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d.test.ts"
+      ]
+    },
+    {
+      "id": "9d14ecb41adc20fd4148acffa25c8696341f625a",
+      "shortId": "9d14ecb",
+      "date": "2026-12-09T00:50:17+01:00",
+      "subject": "Add Geo3D intelligence module",
+      "merge": false,
+      "files": [
+        "package-lock.json",
+        "package.json",
+        "src/components/ElevationProfile.tsx",
+        "src/components/Shell.tsx",
+        "src/context/AppContext.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/elevation.ts",
+        "src/lib/geo3d.ts",
+        "src/lib/i18n.ts",
+        "src/lib/pages.ts",
+        "src/routeTree.gen.ts",
+        "src/routes/geo3d.tsx",
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d.test.ts"
+      ]
+    },
+    {
+      "id": "aa7a4ff03be34c32e2e39ecdb11e868a4134629d",
+      "shortId": "aa7a4ff",
+      "date": "2026-12-07T20:55:07Z",
+      "subject": "Update package-lock.json",
+      "merge": false,
+      "files": [
+        "package-lock.json"
+      ]
+    },
+    {
+      "id": "be5281804af8f8b27a6c5ecd1d05cef0910f82f2",
+      "shortId": "be52818",
+      "date": "2026-12-07T20:40:13Z",
+      "subject": "update from bolt agent",
+      "merge": false,
+      "files": [
+        ".bolt/memory.md",
+        "package-lock.json"
+      ]
+    },
+    {
+      "id": "8e6803ecfa7684e5eed6d231ab6ed12dc282b9b2",
+      "shortId": "8e6803e",
+      "date": "2026-12-07T20:36:38Z",
+      "subject": "Update .gitignore",
+      "merge": false,
+      "files": [
+        ".gitignore"
+      ]
+    },
+    {
+      "id": "afe3c55e130ed7ba9d582dc4dd80f99e6addf618",
+      "shortId": "afe3c55",
+      "date": "2026-12-07T18:05:36Z",
+      "subject": "Add project README",
+      "merge": false,
+      "files": [
+        "README.md"
+      ]
+    },
+    {
+      "id": "99570bcd9972dc2340a7a612f5f970550715af7e",
+      "shortId": "99570bc",
+      "date": "2026-12-07T10:10:41Z",
+      "subject": "Map: tactical markers, saved routes with vertex editing, measuring, coordinate and Tunisia search, KML import/export, layer toggles, Tunisia offline maps",
+      "merge": false,
+      "files": [
+        "src/lib/i18n.ts"
+      ]
+    },
+    {
+      "id": "88543f52ae6a6eda0b8c749ae840d9922253ef4a",
+      "shortId": "88543f5",
+      "date": "2026-12-07T10:09:34Z",
+      "subject": "أكمل map-screen",
+      "merge": false,
+      "files": [
+        "src/lib/i18n.ts",
+        "src/screens/GeoScreen.tsx"
+      ]
+    },
+    {
+      "id": "0dde95d82907df2d90bb82fa2cb6bd0f7f57b65c",
+      "shortId": "0dde95d",
+      "date": "2026-12-06T00:50:21Z",
+      "subject": "Fixed mobile UX & map engine",
+      "merge": false,
+      "files": [
+        "roadmap.md",
+        "src/lib/kml.ts"
+      ]
+    },
+    {
+      "id": "f78fba91f195fbf7bcd62f4d430e6ecbeb8717dd",
+      "shortId": "f78fba9",
+      "date": "2026-12-06T00:49:08Z",
+      "subject": "Implemented UX & Geo upgrades",
+      "merge": false,
+      "files": [
+        "roadmap.md",
+        "src/context/AppContext.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/geo.ts",
+        "src/lib/kml.ts",
+        "src/lib/offlineTiles.ts",
+        "src/lib/tunisiaData.ts",
+        "src/styles.css"
+      ]
+    },
+    {
+      "id": "7f63071c0324e6655f8d2b5853ce0f9c94af98c8",
+      "shortId": "7f63071",
+      "date": "2026-12-06T00:35:44Z",
+      "subject": "Extend startup intro duration by 2 seconds (to 5.6s) with updated pacing",
+      "merge": false,
+      "files": [
+        "src/components/StartupIntro.tsx",
+        "src/lib/intro.ts",
+        "src/styles.css",
+        "src/test/intro.test.ts"
+      ]
+    },
+    {
+      "id": "3328f0741cb4b5e68bfcb079f1a2b970375b6a3a",
+      "shortId": "3328f07",
+      "date": "2026-12-05T01:05:30Z",
+      "subject": "Add a cinematic startup intro: radar, rotating Earth, scan beam, TIU logo and titles, with skip",
+      "merge": false,
+      "files": [
+        "src/components/StartupIntro.tsx",
+        "src/lib/globePaths.ts",
+        "src/lib/i18n.ts",
+        "src/lib/intro.ts",
+        "src/routes/__root.tsx",
+        "src/styles.css",
+        "src/test/intro.test.ts"
+      ]
+    },
+    {
+      "id": "f7c2fa6c9f51ffc72ffc6f5f6d30b965bd0f8d5f",
+      "shortId": "f7c2fa6",
+      "date": "2026-12-05T00:17:35Z",
+      "subject": "Add project north star",
+      "merge": false,
+      "files": [
+        ".lovable/north-star/north-star.md"
+      ]
+    },
+    {
+      "id": "6d1bd750264aa0875341e2396e40baebd35f04b0",
+      "shortId": "6d1bd75",
+      "date": "2026-12-05T00:15:51Z",
+      "subject": "Map: open on Tunisia, keep zoom, layer, status and route controls from overlapping in Arabic and French on phone and desktop",
+      "merge": false,
+      "files": [
+        "src/lib/geo.ts",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo.test.ts"
+      ]
+    },
+    {
+      "id": "960e2d47ced2102f517181685ea62bb3f8b90d9a",
+      "shortId": "960e2d4",
+      "date": "2026-12-05T00:08:50Z",
+      "subject": "Verify backup, restore and file preview; restored files keep their type, damaged backups are refused, presentation pictures show",
+      "merge": false,
+      "files": [
+        ".lovable/migrate-external-project/ledger.json",
+        "src/components/PreviewModal.tsx",
+        "src/lib/backup.ts",
+        "src/lib/i18n.ts",
+        "src/lib/pptxParser.ts",
+        "src/screens/SettingsScreen.tsx",
+        "src/test/backup.test.ts"
+      ]
+    },
+    {
+      "id": "12f98c22345b62ed6e13e2a5e917c7cbe0e0b842",
+      "shortId": "12f98c2",
+      "date": "2026-12-05T00:01:30Z",
+      "subject": "Import the TIU app from Bolt: all seven pages, local file storage, maps, Arabic/French, dark/light, and offline support for the published site",
+      "merge": false,
+      "files": [
+        ".lovable/migrate-external-project/ledger.json",
+        "AGENTS.md",
+        "bun.lock",
+        "package.json",
+        "public/favicon.ico",
+        "public/favicon.svg",
+        "public/icon.svg",
+        "public/manifest.webmanifest",
+        "src/components/ConfirmDialog.tsx",
+        "src/components/EmptyState.tsx",
+        "src/components/FileBrowser.tsx",
+        "src/components/FileTypeIcon.tsx",
+        "src/components/Modal.tsx",
+        "src/components/PresentationPreviewModal.tsx",
+        "src/components/PreviewModal.tsx",
+        "src/components/Shell.tsx",
+        "src/context/AppContext.tsx",
+        "src/lib/backup.ts",
+        "src/lib/dataStore.ts",
+        "src/lib/fileService.ts",
+        "src/lib/fileStore.ts",
+        "src/lib/i18n.ts",
+        "src/lib/pages.ts",
+        "src/lib/pptxParser.ts",
+        "src/lib/register-sw.ts",
+        "src/routeTree.gen.ts",
+        "src/routes/__root.tsx",
+        "src/routes/geo.tsx",
+        "src/routes/index.tsx",
+        "src/routes/presentations.tsx",
+        "src/routes/projects.tsx",
+        "src/routes/reports.tsx",
+        "src/routes/settings.tsx",
+        "src/routes/workspace.tsx",
+        "src/screens/DashboardScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/screens/PresentationsScreen.tsx",
+        "src/screens/ProjectsScreen.tsx",
+        "src/screens/ReportsScreen.tsx",
+        "src/screens/SettingsScreen.tsx",
+        "src/screens/WorkspaceScreen.tsx",
+        "src/styles.css",
+        "src/test/register-sw.test.ts",
+        "vite.config.ts"
+      ]
+    },
+    {
+      "id": "5f535adc1f898fea1b0f7fd2c4d0865b87566f40",
+      "shortId": "5f535ad",
+      "date": "2026-12-01T09:29:15Z",
+      "subject": "template: tanstack_start_ts_current-b8b54c32cabf",
+      "merge": false,
+      "files": [
+        ".gitignore",
+        ".lovable/project.json",
+        ".prettierignore",
+        ".prettierrc",
+        "AGENTS.md",
+        "README.md",
+        "bun.lock",
+        "bunfig.toml",
+        "components.json",
+        "eslint.config.js",
+        "package.json",
+        "public/favicon.ico",
+        "public/robots.txt",
+        "src/components/ui/accordion.tsx",
+        "src/components/ui/alert-dialog.tsx",
+        "src/components/ui/alert.tsx",
+        "src/components/ui/aspect-ratio.tsx",
+        "src/components/ui/avatar.tsx",
+        "src/components/ui/badge.tsx",
+        "src/components/ui/breadcrumb.tsx",
+        "src/components/ui/button.tsx",
+        "src/components/ui/calendar.tsx",
+        "src/components/ui/card.tsx",
+        "src/components/ui/carousel.tsx",
+        "src/components/ui/chart.tsx",
+        "src/components/ui/checkbox.tsx",
+        "src/components/ui/collapsible.tsx",
+        "src/components/ui/command.tsx",
+        "src/components/ui/context-menu.tsx",
+        "src/components/ui/dialog.tsx",
+        "src/components/ui/drawer.tsx",
+        "src/components/ui/dropdown-menu.tsx",
+        "src/components/ui/form.tsx",
+        "src/components/ui/hover-card.tsx",
+        "src/components/ui/input-otp.tsx",
+        "src/components/ui/input.tsx",
+        "src/components/ui/label.tsx",
+        "src/components/ui/menubar.tsx",
+        "src/components/ui/navigation-menu.tsx",
+        "src/components/ui/pagination.tsx",
+        "src/components/ui/popover.tsx",
+        "src/components/ui/progress.tsx",
+        "src/components/ui/radio-group.tsx",
+        "src/components/ui/resizable.tsx",
+        "src/components/ui/scroll-area.tsx",
+        "src/components/ui/select.tsx",
+        "src/components/ui/separator.tsx",
+        "src/components/ui/sheet.tsx",
+        "src/components/ui/sidebar.tsx",
+        "src/components/ui/skeleton.tsx",
+        "src/components/ui/slider.tsx",
+        "src/components/ui/sonner.tsx",
+        "src/components/ui/switch.tsx",
+        "src/components/ui/table.tsx",
+        "src/components/ui/tabs.tsx",
+        "src/components/ui/textarea.tsx",
+        "src/components/ui/toggle-group.tsx",
+        "src/components/ui/toggle.tsx",
+        "src/components/ui/tooltip.tsx",
+        "src/hooks/use-mobile.tsx",
+        "src/lib/error-capture.ts",
+        "src/lib/error-page.ts",
+        "src/lib/lovable-error-reporting.ts",
+        "src/lib/utils.ts",
+        "src/routeTree.gen.ts",
+        "src/router.tsx",
+        "src/routes/README.md",
+        "src/routes/__root.tsx",
+        "src/routes/index.tsx",
+        "src/server.ts",
+        "src/start.ts",
+        "src/styles.css",
+        "src/test/app-routing.test.tsx",
+        "src/test/setup.ts",
+        "tsconfig.json",
+        "vite.config.ts",
+        "vitest.config.ts"
+      ]
+    }
+  ]
+}
