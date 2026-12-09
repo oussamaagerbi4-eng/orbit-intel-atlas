@@ -59,6 +59,7 @@ import {
 } from '@/lib/geo';
 import { TUNISIA_BORDER_POLYGON, TUNISIA_CORRIDORS, TUNISIA_PLACES, searchTunisiaPlaces, type TunisiaPlace } from '@/lib/tunisiaData';
 import { exportGeoToKml, importKmlOrKmzFile } from '@/lib/kml';
+import { circleArea, circleRing, isVisible } from '@/lib/geo3d';
 import {
   OFFLINE_REGION_PACKS,
   deleteOfflinePack,
@@ -148,7 +149,7 @@ export function GeoPage() {
 
   const mapRef = useRef<L.Map | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const layers = useRef<Record<'markers' | 'routes' | 'polygons' | 'tunisia' | 'draft' | 'edit' | 'search', L.LayerGroup> | null>(null);
+  const layers = useRef<Record<'markers' | 'routes' | 'polygons' | 'circles' | 'tunisia' | 'draft' | 'edit' | 'search', L.LayerGroup> | null>(null);
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const zoomControlRef = useRef<L.Control.Zoom | null>(null);
   const imgOverlayRef = useRef<L.ImageOverlay | null>(null);
@@ -275,6 +276,7 @@ export function GeoPage() {
       layers.current = {
         tunisia: L.layerGroup().addTo(map),
         polygons: L.layerGroup().addTo(map),
+        circles: L.layerGroup().addTo(map),
         routes: L.layerGroup().addTo(map),
         markers: L.layerGroup().addTo(map),
         draft: L.layerGroup().addTo(map),
@@ -335,6 +337,7 @@ export function GeoPage() {
     g.clearLayers();
     if (!vis.markers) return;
     for (const b of data.bookmarks) {
+      if (!isVisible(b, data.geoFolders)) continue;
       const cat = b.category ?? 'general';
       const icon = b.icon ?? CATEGORY_DEFAULTS[cat].icon;
       const color = b.color ?? CATEGORY_DEFAULTS[cat].color;
@@ -356,7 +359,7 @@ export function GeoPage() {
         }));
       });
     }
-  }, [data.bookmarks, vis.markers, tool, mapReady, mutate]);
+  }, [data.bookmarks, data.geoFolders, vis.markers, tool, mapReady, mutate]);
 
   // Saved routes
   useEffect(() => {
@@ -365,6 +368,7 @@ export function GeoPage() {
     g.clearLayers();
     if (!vis.routes) return;
     for (const r of data.routes) {
+      if (!isVisible(r, data.geoFolders)) continue;
       const dash = routeDashArray(r.style);
       L.polyline(r.points, {
         color: r.color,
@@ -378,7 +382,7 @@ export function GeoPage() {
         })
         .addTo(g);
     }
-  }, [data.routes, vis.routes, editingRouteId, lang, mapReady, settings.distanceUnit]);
+  }, [data.routes, data.geoFolders, vis.routes, editingRouteId, lang, mapReady, settings.distanceUnit]);
 
   // Vertex editing for the selected route
   useEffect(() => {
@@ -386,7 +390,7 @@ export function GeoPage() {
     if (!g) return;
     g.clearLayers();
     const r = data.routes.find((x) => x.id === editingRouteId);
-    if (!r || !vis.routes) return;
+    if (!r || !vis.routes || !isVisible(r, data.geoFolders)) return;
     const pts: LatLng[] = r.points.map((p) => [p[0], p[1]]);
     const line = L.polyline(pts, { color: '#ffffff', weight: 1, dashArray: '4 4', interactive: false }).addTo(g);
     pts.forEach((p, i) => {
@@ -412,7 +416,7 @@ export function GeoPage() {
         }));
       });
     });
-  }, [editingRouteId, data.routes, vis.routes, mapReady, mutate]);
+  }, [editingRouteId, data.routes, data.geoFolders, vis.routes, mapReady, mutate]);
 
   // Zones (polygons)
   useEffect(() => {
@@ -421,11 +425,33 @@ export function GeoPage() {
     g.clearLayers();
     if (!vis.polygons) return;
     for (const p of data.polygons) {
+      if (!isVisible(p, data.geoFolders)) continue;
       L.polygon(p.points, { color: p.color, weight: 2, fillOpacity: 0.15, bubblingMouseEvents: false })
         .bindTooltip(`${escapeHtml(p.name)} — ${formatArea(polygonAreaSqMeters(p.points), lang, settings.areaUnit)}`, { sticky: true })
         .addTo(g);
     }
-  }, [data.polygons, vis.polygons, lang, mapReady, settings.areaUnit]);
+  }, [data.polygons, data.geoFolders, vis.polygons, lang, mapReady, settings.areaUnit]);
+
+  // Saved circles (created in Geo3D; shown under the same Polygons visibility
+  // toggle Geo3D uses for its zones/circles source)
+  useEffect(() => {
+    const g = layers.current?.circles;
+    if (!g) return;
+    g.clearLayers();
+    if (!vis.polygons) return;
+    for (const c of data.circles) {
+      if (!isVisible(c, data.geoFolders)) continue;
+      L.circle([c.center[0], c.center[1]], {
+        color: c.color,
+        weight: 2,
+        fillOpacity: 0.15,
+        radius: c.radius,
+        bubblingMouseEvents: false,
+      })
+        .bindTooltip(`${escapeHtml(c.name)} — ${formatArea(circleArea(c.radius), lang, settings.areaUnit)}`, { sticky: true })
+        .addTo(g);
+    }
+  }, [data.circles, data.geoFolders, vis.polygons, lang, mapReady, settings.areaUnit]);
 
   // Offline Tunisia overlay: border, main corridors, governorate seats
   useEffect(() => {
@@ -603,11 +629,23 @@ export function GeoPage() {
 
   // --- KML ---
   function exportKml() {
-    if (!data.bookmarks.length && !data.routes.length && !data.polygons.length) {
+    // Circles export as polygon approximations, exactly as Geo3D does.
+    const asPolys = data.circles.map((c) => ({
+      id: c.id,
+      name: c.name,
+      description: c.description,
+      category: c.category,
+      color: c.color,
+      points: circleRing(c.center, c.radius).slice(0, -1),
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+    }));
+    const polygons = [...data.polygons, ...asPolys];
+    if (!data.bookmarks.length && !data.routes.length && !polygons.length) {
       showToast(t(lang, 'kmlEmptyExport'));
       return;
     }
-    const kml = exportGeoToKml({ markers: data.bookmarks, routes: data.routes, polygons: data.polygons });
+    const kml = exportGeoToKml({ markers: data.bookmarks, routes: data.routes, polygons });
     const url = URL.createObjectURL(new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' }));
     const a = document.createElement('a');
     a.href = url;
