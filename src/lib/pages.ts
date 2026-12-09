@@ -6,7 +6,8 @@ export type PageId =
   | "projects"
   | "geo"
   | "geo3d"
-  | "settings";
+  | "settings"
+  | "history";
 
 export const PAGE_PATHS = {
   dashboard: "/",
@@ -17,6 +18,7 @@ export const PAGE_PATHS = {
   geo: "/geo",
   geo3d: "/geo3d",
   settings: "/settings",
+  history: "/history",
 } as const satisfies Record<PageId, string>;
 
 export function pageFromPath(pathname: string): PageId {

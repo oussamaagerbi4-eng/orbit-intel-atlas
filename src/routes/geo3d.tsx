@@ -15,6 +15,7 @@ export const Route = createFileRoute("/geo3d")({
         content: "كرة أرضية وتضاريس ثلاثية الأبعاد مع أدوات الرسم والقياس داخل TIU.",
       },
       { property: "og:title", content: "الخريطة ثلاثية الأبعاد — TIU" },
+      { property: "og:description", content: "كرة أرضية وتضاريس ثلاثية الأبعاد مع أدوات الرسم والقياس داخل TIU." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],

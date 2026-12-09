@@ -8,6 +8,7 @@ import {
   Map,
   Globe2,
   Settings,
+  History,
   Sun,
   Moon,
   Menu,
@@ -29,6 +30,7 @@ const NAV: Array<{ id: PageId; icon: React.ElementType; key: TranslationKey }> =
   { id: 'geo', icon: Map, key: 'geo' },
   { id: 'geo3d', icon: Globe2, key: 'geo3d' },
   { id: 'settings', icon: Settings, key: 'settings' },
+  { id: 'history', icon: History, key: 'changeHistory' },
 ];
 
 export function Shell({ children }: { children: React.ReactNode }) {

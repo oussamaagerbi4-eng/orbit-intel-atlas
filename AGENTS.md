@@ -36,3 +36,4 @@ use the editor.
 - Colors use the `surface-*` and `accent-*` palettes and the `glass` utility defined in `src/styles.css`. Why: the imported design is built on them.
 - Offline support comes from `vite-plugin-pwa` (config in `vite.config.ts`); the service worker is registered only in `src/lib/register-sw.ts`, never in dev or Lovable previews. Never hand-write `public/sw.js`. Why: a cached worker in preview serves stale code.
 - UI text goes through `t()` in `src/lib/i18n.ts` with both `ar` and `fr` entries. Why: the interface is Arabic and French only.
+- The change-history page reads a bundled Git snapshot; refresh it with `python3 scripts/export-change-history.py` before saving future changes. Why: real commit dates and changed paths remain available offline without exposing a repository or adding a backend; the snapshot excludes the commit currently being prepared.
