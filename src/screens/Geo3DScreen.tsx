@@ -112,6 +112,11 @@ const chipCls =
 const activeChip = "ring-2 ring-accent-500/60 text-accent-500";
 const ESRI =
   "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+// Hard camera ceiling for Geo3D, matching the Standard and Satellite raster
+// sources' maxzoom (19) in buildStyle below. MapLibre enforces this for every
+// camera path (scroll/touch handlers, flyTo/easeTo/fitBounds, controls), so
+// tiles are never overzoomed past the highest zoom the sources actually serve.
+const GEO3D_MAX_ZOOM = 19;
 const BASES: MapBaseLayer[] = ["aerial", "standard", "terrain"];
 
 const emptyFc = { type: "FeatureCollection" as const, features: [] as never[] };
@@ -498,9 +503,12 @@ export function Geo3DPage() {
         container: containerRef.current,
         style: buildStyle(),
         center: cam ? [cam.center[0], cam.center[1]] : [TUNISIA_CENTER[1], TUNISIA_CENTER[0]],
-        zoom: cam?.zoom ?? 4.6,
+        // Clamp a restored camera saved before this ceiling existed (older
+        // records may hold zoom up to 22); maxZoom below enforces it after.
+        zoom: cam ? Math.min(cam.zoom, GEO3D_MAX_ZOOM) : 4.6,
         pitch: cam?.pitch ?? 0,
         bearing: cam?.bearing ?? 0,
+        maxZoom: GEO3D_MAX_ZOOM,
         maxPitch: 85,
         attributionControl: { compact: true },
       });

@@ -13,7 +13,13 @@ interface FakeMapInstance {
   queryImpl: ((layers: string[]) => unknown[]) | null;
   removed: boolean;
   sources: Record<string, unknown>;
-  opts: { center?: [number, number]; zoom?: number; pitch?: number; bearing?: number };
+  opts: {
+    center?: [number, number];
+    zoom?: number;
+    pitch?: number;
+    bearing?: number;
+    maxZoom?: number;
+  };
   center: [number, number];
   zoomVal: number;
   pitchVal: number;
@@ -55,12 +61,24 @@ const mocks = vi.hoisted(() => {
     flyToCalls: Array<{ center: [number, number]; zoom?: number }> = [];
     removed = false;
     sources: Record<string, unknown> = {};
-    opts: { center?: [number, number]; zoom?: number; pitch?: number; bearing?: number } = {};
+    opts: {
+      center?: [number, number];
+      zoom?: number;
+      pitch?: number;
+      bearing?: number;
+      maxZoom?: number;
+    } = {};
     center: [number, number] = [10, 36];
     zoomVal = 10;
     pitchVal = 0;
     bearingVal = 0;
-    constructor(opts?: { center?: [number, number]; zoom?: number; pitch?: number; bearing?: number }) {
+    constructor(opts?: {
+      center?: [number, number];
+      zoom?: number;
+      pitch?: number;
+      bearing?: number;
+      maxZoom?: number;
+    }) {
       this.opts = opts ?? {};
       if (opts?.center) this.center = opts.center;
       if (opts?.zoom !== undefined) this.zoomVal = opts.zoom;
@@ -341,6 +359,42 @@ describe("Geo3D Round 2: camera, coordinates, points", () => {
     expect(map.opts.zoom).toBe(9.25);
     expect(map.opts.pitch).toBe(40);
     expect(map.opts.bearing).toBe(15);
+  });
+
+  it("sets the Geo3D map maxZoom ceiling to 19 (the Standard/Satellite source ceiling)", async () => {
+    const map = await renderReady();
+    expect(map.opts.maxZoom).toBe(19);
+  });
+
+  it("clamps a restored camera zoom above the ceiling to 19, preserving the rest of the camera", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        // Pre-ceiling saved records may hold zoom up to 22.
+        camera: { center: [10.5, 36.8], zoom: 21.5, pitch: 40, bearing: 15 },
+      },
+    });
+    const map = await renderReady();
+    expect(map.opts.maxZoom).toBe(19);
+    expect(map.opts.zoom).toBe(19);
+    expect(map.zoomVal).toBe(19);
+    expect(map.opts.center).toEqual([10.5, 36.8]);
+    expect(map.opts.pitch).toBe(40);
+    expect(map.opts.bearing).toBe(15);
+  });
+
+  it("restores a camera saved exactly at the ceiling unchanged", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        camera: { center: [10.5, 36.8], zoom: 19, pitch: 0, bearing: 0 },
+      },
+    });
+    const map = await renderReady();
+    expect(map.opts.maxZoom).toBe(19);
+    expect(map.opts.zoom).toBe(19);
   });
 
   it("persists camera position/zoom on moveend", async () => {
