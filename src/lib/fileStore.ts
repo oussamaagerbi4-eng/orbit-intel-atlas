@@ -66,6 +66,20 @@ export async function listFileBlobIds(): Promise<string[]> {
   return keys.map(String);
 }
 
+export interface FileBlobRecordInfo {
+  id: string;
+  name: string;
+  createdAt: number;
+  size: number;
+}
+
+/** Ids plus the descriptive fields stored with each blob (no blob bytes read). */
+export async function listFileBlobRecords(): Promise<FileBlobRecordInfo[]> {
+  const db = await getDB();
+  const recs = await db.getAll('files');
+  return recs.map((r) => ({ id: r.id, name: r.name, createdAt: r.createdAt, size: r.blob.size }));
+}
+
 export async function putData(key: string, value: unknown): Promise<void> {
   const db = await getDB();
   await db.put('data', { id: key, value });
@@ -87,6 +101,73 @@ export async function putDataBulk(entries: Array<{ id: string; value: unknown }>
   const tx = db.transaction('data', 'readwrite');
   for (const entry of entries) {
     void tx.store.put(entry);
+  }
+  await tx.done;
+}
+
+export interface FileBlobPut {
+  id: string;
+  blob: Blob;
+  name: string;
+}
+
+/**
+ * Writes file blobs and data records in ONE transaction across both stores.
+ * Either everything commits or IndexedDB aborts the transaction and nothing
+ * changes, so a failed/interrupted restore can never leave a partial mix.
+ * With `deleteMissing`, keys absent from the given sets are deleted in the
+ * same transaction (full-replace restore).
+ */
+export async function putFilesAndDataBulk(
+  files: FileBlobPut[],
+  data: Array<{ id: string; value: unknown }>,
+  opts?: { deleteMissing?: boolean },
+): Promise<void> {
+  const db = await getDB();
+  let existingFileIds: string[] = [];
+  let existingDataIds: string[] = [];
+  if (opts?.deleteMissing) {
+    const keepFiles = new Set(files.map((f) => f.id));
+    const keepData = new Set(data.map((d) => d.id));
+    existingFileIds = (await db.getAllKeys('files')).map(String).filter((id) => !keepFiles.has(id));
+    existingDataIds = (await db.getAll('data'))
+      .map((rec) => String(rec.id))
+      .filter((id) => !keepData.has(id));
+  }
+  const tx = db.transaction(['files', 'data'], 'readwrite');
+  const filesStore = tx.objectStore('files');
+  const dataStore = tx.objectStore('data');
+  const createdAt = Date.now();
+  try {
+    // Per-request rejections are swallowed here: `tx.done` below is the
+    // authoritative outcome (it rejects if the transaction aborts).
+    // In full-replace mode, deletions are queued BEFORE puts: they only
+    // touch ids absent from the put sets, and freeing that space first
+    // avoids transient quota failures. Rollback still restores everything.
+    for (const id of existingFileIds) {
+      void filesStore.delete(id).catch(() => undefined);
+    }
+    for (const id of existingDataIds) {
+      void dataStore.delete(id).catch(() => undefined);
+    }
+    for (const f of files) {
+      void filesStore
+        .put({ id: f.id, blob: f.blob, name: f.name, createdAt })
+        .catch(() => undefined);
+    }
+    for (const entry of data) {
+      void dataStore.put(entry).catch(() => undefined);
+    }
+  } catch (err) {
+    // A synchronous failure (e.g. uncloneable value) must not let queued
+    // writes commit on their own — abort the transaction explicitly.
+    try {
+      tx.abort();
+    } catch {
+      /* transaction already finished */
+    }
+    await tx.done.catch(() => undefined);
+    throw err;
   }
   await tx.done;
 }

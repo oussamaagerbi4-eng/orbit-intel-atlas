@@ -1,4 +1,11 @@
-import { getAllData, putDataBulk, putFileBlob, listFileBlobIds, getFileBlob } from './fileStore';
+import {
+  estimateStorageUsage,
+  getAllData,
+  getFileBlob,
+  listFileBlobIds,
+  listFileBlobRecords,
+  putFilesAndDataBulk,
+} from './fileStore';
 import { mimeFor, type StoredFile } from './fileService';
 
 export interface BackupFileEntry {
@@ -31,6 +38,44 @@ export class BackupIntegrityError extends Error {
   }
 }
 
+export type BackupExportProblem = 'missing' | 'orphan' | 'unreadable' | 'size-mismatch';
+
+/** Export aborted before any file was produced: a stored file could not be read completely. */
+export class BackupExportError extends Error {
+  constructor(
+    public readonly fileName: string,
+    public readonly problem: BackupExportProblem = 'unreadable',
+  ) {
+    super(`backup export failed (${problem}): ${fileName}`);
+    this.name = 'BackupExportError';
+  }
+}
+
+/** Restore aborted before/without writing because storage cannot hold the backup. */
+export class BackupStorageError extends Error {
+  constructor(message = 'insufficient storage for restore') {
+    super(message);
+    this.name = 'BackupStorageError';
+  }
+}
+
+/**
+ * `merge` (default, historical behavior): overwrite records/blobs present in
+ * the backup, keep everything else. `full`: the backup replaces local state —
+ * local files/data absent from the backup are deleted in the same transaction.
+ */
+export type RestoreMode = 'merge' | 'full';
+
+export interface PreparedRestore {
+  pkg: BackupPackage;
+  files: RestoreFile[];
+}
+
+export interface ApplyRestoreOptions {
+  /** Best-effort safety snapshot hook. If it rejects, nothing is written. */
+  beforeApply?: () => Promise<unknown>;
+}
+
 export async function sha256Hex(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(digest))
@@ -53,14 +98,31 @@ function storedFilesOf(data: BackupPackage['data']): StoredFile[] {
  */
 export async function prepareRestore(json: string): Promise<{ pkg: BackupPackage; files: RestoreFile[] }> {
   const pkg = JSON.parse(json) as BackupPackage;
-  if (!pkg || pkg.version !== 1 || !Array.isArray(pkg.data)) {
+  if (
+    !pkg ||
+    pkg.version !== 1 ||
+    !Array.isArray(pkg.data) ||
+    (pkg.files !== undefined && !Array.isArray(pkg.files))
+  ) {
     throw new Error('invalid backup file');
+  }
+  const seenDataIds = new Set<string>();
+  for (const entry of pkg.data as Array<{ id?: unknown }>) {
+    if (!entry || typeof entry.id !== 'string') throw new Error('invalid backup file');
+    if (seenDataIds.has(entry.id)) throw new BackupIntegrityError(entry.id);
+    seenDataIds.add(entry.id);
   }
   const metaById = new Map(storedFilesOf(pkg.data).map((f) => [f.id, f]));
   const files: RestoreFile[] = [];
+  const seenFileIds = new Set<string>();
   for (const f of pkg.files || []) {
     const meta = metaById.get(f.id);
-    const name = meta?.name ?? f.name;
+    const name = meta?.name ?? (typeof f.name === 'string' ? f.name : 'unknown');
+    if (typeof f.id !== 'string' || typeof f.base64 !== 'string') {
+      throw new BackupIntegrityError(name);
+    }
+    if (seenFileIds.has(f.id)) throw new BackupIntegrityError(name);
+    seenFileIds.add(f.id);
     let bytes: Uint8Array<ArrayBuffer>;
     try {
       bytes = base64ToBytes(f.base64);
@@ -89,34 +151,117 @@ export async function exportBackup(): Promise<Blob> {
   const data = await getAllData();
   const metaById = new Map(storedFilesOf(data).map((f) => [f.id, f]));
   const fileIds = await listFileBlobIds();
+  const blobIdSet = new Set(fileIds);
+  // Never silently skip or invent files: every listed document must have its
+  // blob, and every stored blob must belong to a listed document.
+  for (const meta of metaById.values()) {
+    if (!blobIdSet.has(meta.id)) throw new BackupExportError(meta.name, 'missing');
+  }
+  for (const id of fileIds) {
+    if (!metaById.has(id)) throw new BackupExportError(id, 'orphan');
+  }
   const files: BackupPackage['files'] = [];
   for (const id of fileIds) {
-    const blob = await getFileBlob(id);
-    if (!blob) continue;
-    const bytes = new Uint8Array(await blob.arrayBuffer());
     const meta = metaById.get(id);
-    files.push({
-      id,
-      name: meta?.name ?? id,
-      type: meta?.type || blob.type || 'application/octet-stream',
-      sha256: await sha256Hex(bytes),
-      base64: await blobToBase64(blob),
-    });
+    const name = meta?.name ?? id;
+    try {
+      const blob = await getFileBlob(id);
+      if (!blob) throw new BackupExportError(name, 'missing');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (meta && bytes.byteLength !== meta.size) {
+        throw new BackupExportError(name, 'size-mismatch');
+      }
+      files.push({
+        id,
+        name,
+        type: meta?.type || blob.type || 'application/octet-stream',
+        sha256: await sha256Hex(bytes),
+        base64: await blobToBase64(blob),
+      });
+    } catch (err) {
+      if (err instanceof BackupExportError) throw err;
+      throw new BackupExportError(name, 'unreadable');
+    }
   }
   const pkg: BackupPackage = { version: 1, exportedAt: Date.now(), data, files };
   return new Blob([JSON.stringify(pkg)], { type: 'application/json' });
 }
 
-export async function importBackup(json: string): Promise<{ filesRestored: number }> {
-  const { pkg, files } = await prepareRestore(json);
-  // Contents first, then the lists that point at them, so a list never names a missing file.
-  for (const f of files) {
-    await putFileBlob(f.id, new Blob([f.bytes], { type: f.type }), f.name);
-    const saved = await getFileBlob(f.id);
-    if (!saved || saved.size !== f.bytes.byteLength) throw new BackupIntegrityError(f.name);
+async function assertEnoughStorage(files: RestoreFile[], mode: RestoreMode): Promise<void> {
+  // Net new space needed, accounting for blobs this restore replaces (merge)
+  // or replaces+deletes (full) in the same transaction — deletions run
+  // before puts there, so their space is genuinely reusable.
+  let existingSizes = new Map<string, number>();
+  try {
+    existingSizes = new Map((await listFileBlobRecords()).map((r) => [r.id, r.size]));
+  } catch {
+    existingSizes = new Map(); // Unknown existing sizes — fall back to gross size below.
   }
-  await putDataBulk(pkg.data);
-  return { filesRestored: files.length };
+  let needed: number;
+  if (mode === 'full' && existingSizes.size > 0) {
+    const existingTotal = [...existingSizes.values()].reduce((s, n) => s + n, 0);
+    needed = files.reduce((sum, f) => sum + f.bytes.byteLength, 0) - existingTotal;
+  } else {
+    needed = files.reduce(
+      (sum, f) => sum + f.bytes.byteLength - (existingSizes.get(f.id) ?? 0),
+      0,
+    );
+  }
+  if (needed <= 0) return;
+  let usage = 0;
+  let quota = 0;
+  try {
+    ({ usage, quota } = await estimateStorageUsage());
+  } catch {
+    return; // Quota unknown here — the transaction itself will surface failures.
+  }
+  // quota === 0 means "unknown", so we proceed.
+  if (quota > 0 && quota - usage < needed) {
+    throw new BackupStorageError(
+      `insufficient storage for restore: need ${needed} bytes, free ${Math.max(0, quota - usage)}`,
+    );
+  }
+}
+
+/**
+ * Applies a validated backup in a single atomic transaction across the
+ * `files` and `data` stores. On any failure (including quota or an aborted
+ * tab) IndexedDB rolls the whole transaction back: existing data is intact.
+ * When `opts.beforeApply` is given it runs first; if it rejects (e.g. the
+ * pre-restore safety snapshot could not be exported) nothing is written.
+ */
+export async function applyRestore(
+  prepared: PreparedRestore,
+  mode: RestoreMode = 'merge',
+  opts?: ApplyRestoreOptions,
+): Promise<{ filesRestored: number }> {
+  if (opts?.beforeApply) await opts.beforeApply();
+  await assertEnoughStorage(prepared.files, mode);
+  const blobs = prepared.files.map((f) => ({
+    id: f.id,
+    blob: new Blob([f.bytes], { type: f.type }),
+    name: f.name,
+  }));
+  try {
+    await putFilesAndDataBulk(blobs, prepared.pkg.data, { deleteMissing: mode === 'full' });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'QuotaExceededError') {
+      throw new BackupStorageError('insufficient storage for restore: quota exceeded');
+    }
+    throw err;
+  }
+  return { filesRestored: prepared.files.length };
+}
+
+export async function importBackup(
+  json: string,
+  options?: RestoreMode | { mode?: RestoreMode; beforeApply?: () => Promise<unknown> },
+): Promise<{ filesRestored: number }> {
+  const mode: RestoreMode =
+    typeof options === 'string' ? options : (options?.mode ?? 'merge');
+  const beforeApply = typeof options === 'object' ? options.beforeApply : undefined;
+  const prepared = await prepareRestore(json);
+  return applyRestore(prepared, mode, beforeApply ? { beforeApply } : undefined);
 }
 
 export function blobToBase64(blob: Blob): Promise<string> {
@@ -150,5 +295,7 @@ export function downloadBlob(blob: Blob, name: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  // Revoking synchronously can cancel the download in some browsers,
+  // especially for large backups — defer it.
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

@@ -13,9 +13,28 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { t } from '@/lib/i18n';
-import { exportBackup, importBackup, downloadBlob, BackupIntegrityError } from '@/lib/backup';
+import {
+  applyRestore,
+  exportBackup,
+  prepareRestore,
+  downloadBlob,
+  BackupExportError,
+  BackupIntegrityError,
+  BackupStorageError,
+  type PreparedRestore,
+  type RestoreMode,
+} from '@/lib/backup';
 import { estimateStorageUsage } from '@/lib/fileStore';
-import { formatBytes, findDuplicates, deleteStoredFile } from '@/lib/fileService';
+import {
+  formatBytes,
+  findDuplicates,
+  deleteStoredFile,
+  getFileIntegrityReport,
+  listStoredFiles,
+  recoverOrphanFiles,
+  removeMissingFileRecords,
+  type FileIntegrityReport,
+} from '@/lib/fileService';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import type { Lang } from '@/lib/i18n';
 
@@ -26,38 +45,117 @@ export function SettingsPage() {
   const [usage, setUsage] = useState<{ usage: number; quota: number }>({ usage: 0, quota: 0 });
   const [dupGroups, setDupGroups] = useState<Awaited<ReturnType<typeof findDuplicates>>>([]);
   const [dupClearTarget, setDupClearTarget] = useState<{ keep: string; remove: string[] } | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<{ prepared: PreparedRestore; mode: RestoreMode } | null>(null);
+  const [integrity, setIntegrity] = useState<FileIntegrityReport | null>(null);
+  const [showRecoverConfirm, setShowRecoverConfirm] = useState(false);
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
 
   React.useEffect(() => {
     void estimateStorageUsage().then(setUsage);
     void findDuplicates().then(setDupGroups);
+    void getFileIntegrityReport()
+      .then(setIntegrity)
+      .catch(() => setIntegrity(null));
   }, [files]);
 
+  async function doRecoverOrphans() {
+    if (busy) return;
+    setBusy(true);
+    setShowRecoverConfirm(false);
+    try {
+      await recoverOrphanFiles();
+      const updated = await listStoredFiles();
+      await setFiles(() => updated);
+      showToast(t(lang, 'orphansRecovered'));
+    } catch {
+      showToast(t(lang, 'saveFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function doRemoveMissingRecords() {
+    if (busy) return;
+    setBusy(true);
+    setShowRemoveConfirm(false);
+    try {
+      await removeMissingFileRecords();
+      const updated = await listStoredFiles();
+      await setFiles(() => updated);
+      showToast(t(lang, 'missingRecordsRemoved'));
+    } catch {
+      showToast(t(lang, 'saveFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function doExport() {
+    if (busy) return;
     setBusy(true);
     try {
       const blob = await exportBackup();
       const stamp = new Date().toISOString().slice(0, 10);
       downloadBlob(blob, `tiu-backup-${stamp}.json`);
       showToast(t(lang, 'backupExported'));
+    } catch (err) {
+      showToast(
+        err instanceof BackupExportError
+          ? `${t(lang, 'backupExportFail')} ${err.fileName}`
+          : t(lang, 'backupExportFail'),
+      );
     } finally {
       setBusy(false);
     }
   }
 
-  async function doImport(file: globalThis.File | undefined) {
-    if (!file) return;
+  // Validate the whole backup first; nothing is written until the user
+  // confirms the explicit mode (merge vs. full replace) in the dialog below.
+  async function stageRestore(file: globalThis.File | undefined, mode: RestoreMode) {
+    if (!file || busy) return;
     setBusy(true);
     try {
       const json = await file.text();
-      await importBackup(json);
-      window.location.reload();
+      const prepared = await prepareRestore(json);
+      setPendingRestore({ prepared, mode });
     } catch (err) {
       showToast(
         err instanceof BackupIntegrityError
           ? `${t(lang, 'backupDamaged')} ${err.fileName}`
           : t(lang, 'backupImportFail'),
       );
+    } finally {
       setBusy(false);
+    }
+  }
+
+  async function confirmRestore() {
+    if (!pendingRestore || busy) return;
+    setBusy(true);
+    try {
+      await applyRestore(pendingRestore.prepared, pendingRestore.mode, {
+        // Best-effort safety copy of the current state. If it cannot be
+        // exported, applyRestore aborts before writing anything.
+        beforeApply: async () => {
+          const snapshot = await exportBackup();
+          const stamp = new Date().toISOString().slice(0, 10);
+          downloadBlob(snapshot, `tiu-prerestore-${stamp}.json`);
+        },
+      });
+      setPendingRestore(null);
+      window.location.reload();
+    } catch (err) {
+      setPendingRestore(null);
+      setBusy(false);
+      if (err instanceof BackupStorageError) {
+        showToast(t(lang, 'backupStorageFull'));
+      } else if (err instanceof BackupExportError) {
+        showToast(`${t(lang, 'backupSnapshotFail')} ${err.fileName}`);
+      } else if (err instanceof BackupIntegrityError) {
+        showToast(`${t(lang, 'backupDamaged')} ${err.fileName}`);
+      } else {
+        showToast(t(lang, 'backupImportFail'));
+      }
     }
   }
 
@@ -125,6 +223,42 @@ export function SettingsPage() {
           </div>
         </div>
         <p className="text-[11px] text-surface-400">{t(lang, 'storageType')}</p>
+        {integrity && (integrity.missing.length > 0 || integrity.orphans.length > 0) && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+            {integrity.missing.length > 0 && (
+              <p className="text-xs text-surface-700 dark:text-surface-200">
+                {t(lang, 'missingFiles')}: {integrity.missing.length}
+              </p>
+            )}
+            {integrity.orphans.length > 0 && (
+              <p className="text-xs text-surface-700 dark:text-surface-200">
+                {t(lang, 'orphanFiles')}: {integrity.orphans.length}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {integrity.orphans.length > 0 && (
+                <button
+                  onClick={() => setShowRecoverConfirm(true)}
+                  disabled={busy}
+                  className="flex items-center gap-2 px-3 py-2 rounded-xl glass text-xs font-medium hover:border-accent-500/40 transition-all disabled:opacity-50"
+                >
+                  <ShieldCheck size={14} className="text-accent-500" />
+                  {t(lang, 'recoverOrphans')} ({integrity.orphans.length})
+                </button>
+              )}
+              {integrity.missing.length > 0 && (
+                <button
+                  onClick={() => setShowRemoveConfirm(true)}
+                  disabled={busy}
+                  className="flex items-center gap-2 px-3 py-2 rounded-xl glass text-xs font-medium hover:border-red-400/60 transition-all disabled:opacity-50"
+                >
+                  <Trash2 size={14} className="text-red-500" />
+                  {t(lang, 'removeMissingRecords')} ({integrity.missing.length})
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Backup */}
@@ -143,15 +277,34 @@ export function SettingsPage() {
             <Download size={15} />
             {t(lang, 'exportBackup')}
           </button>
-          <label className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass text-sm font-medium hover:border-accent-500/40 cursor-pointer transition-all">
+          <label
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl glass text-sm font-medium hover:border-accent-500/40 cursor-pointer transition-all ${busy ? 'opacity-50 pointer-events-none' : ''}`}
+          >
             <Upload size={15} className="text-accent-500" />
-            {t(lang, 'importBackup')}
+            {t(lang, 'restoreModeMerge')}
             <input
               type="file"
               accept=".json,application/json"
               className="hidden"
+              disabled={busy}
               onChange={(e) => {
-                void doImport(e.target.files?.[0]);
+                void stageRestore(e.target.files?.[0], 'merge');
+                e.target.value = '';
+              }}
+            />
+          </label>
+          <label
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl glass text-sm font-medium hover:border-red-400/60 cursor-pointer transition-all ${busy ? 'opacity-50 pointer-events-none' : ''}`}
+          >
+            <Upload size={15} className="text-red-500" />
+            {t(lang, 'restoreModeFull')}
+            <input
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              disabled={busy}
+              onChange={(e) => {
+                void stageRestore(e.target.files?.[0], 'full');
                 e.target.value = '';
               }}
             />
@@ -200,6 +353,36 @@ export function SettingsPage() {
           </ul>
         )}
       </section>
+
+      <ConfirmDialog
+        open={pendingRestore !== null}
+        title={pendingRestore?.mode === 'full' ? t(lang, 'restoreModeFull') : t(lang, 'restoreModeMerge')}
+        message={
+          pendingRestore?.mode === 'full'
+            ? t(lang, 'restoreConfirmFull')
+            : t(lang, 'restoreConfirmMerge')
+        }
+        danger={pendingRestore?.mode === 'full'}
+        onConfirm={() => void confirmRestore()}
+        onCancel={() => setPendingRestore(null)}
+      />
+
+      <ConfirmDialog
+        open={showRecoverConfirm}
+        title={t(lang, 'recoverOrphans')}
+        message={t(lang, 'confirmRecoverOrphans')}
+        danger={false}
+        onConfirm={() => void doRecoverOrphans()}
+        onCancel={() => setShowRecoverConfirm(false)}
+      />
+
+      <ConfirmDialog
+        open={showRemoveConfirm}
+        title={t(lang, 'removeMissingRecords')}
+        message={t(lang, 'confirmRemoveMissing')}
+        onConfirm={() => void doRemoveMissingRecords()}
+        onCancel={() => setShowRemoveConfirm(false)}
+      />
 
       <ConfirmDialog
         open={!!dupClearTarget}

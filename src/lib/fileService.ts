@@ -1,4 +1,12 @@
-import { deleteFileBlob, getFileBlob, getData, putData, putFileBlob } from './fileStore';
+import {
+  deleteFileBlob,
+  getFileBlob,
+  getData,
+  listFileBlobRecords,
+  putData,
+  putFileBlob,
+  type FileBlobRecordInfo,
+} from './fileStore';
 
 export type FileModule = 'workspace' | 'presentation' | 'report' | 'project';
 
@@ -138,6 +146,79 @@ export async function updateStoredFile(id: string, patch: Partial<StoredFile>): 
   await saveStoredFiles(next);
 }
 
+export interface FileIntegrityReport {
+  /** Listed files whose blob content is gone. Their content cannot be recovered. */
+  missing: StoredFile[];
+  /** Stored blobs with no file record (content intact, invisible in the UI). */
+  orphans: FileBlobRecordInfo[];
+}
+
+/**
+ * Compares file metadata against stored blobs. Orphan blobs are created by
+ * historical non-atomic operations (e.g. a delete that removed the record
+ * but not the blob); they block strict backup export until recovered or
+ * removed, so they must never be silently ignored or discarded.
+ */
+export async function getFileIntegrityReport(): Promise<FileIntegrityReport> {
+  const [files, records] = await Promise.all([listStoredFiles(), listFileBlobRecords()]);
+  const recordIds = new Set(records.map((r) => r.id));
+  const fileIds = new Set(files.map((f) => f.id));
+  return {
+    missing: files.filter((f) => !recordIds.has(f.id)),
+    orphans: records
+      .filter((r) => !fileIds.has(r.id))
+      .sort((a, b) => a.createdAt - b.createdAt),
+  };
+}
+
+/**
+ * Recreates a metadata record for every orphan blob (using the name kept
+ * with the blob itself), making the file visible/downloadable again.
+ * No blob content is touched. Returns how many files were recovered.
+ */
+export async function recoverOrphanFiles(): Promise<number> {
+  const { orphans } = await getFileIntegrityReport();
+  if (orphans.length === 0) return 0;
+  const existing = await listStoredFiles();
+  const recovered: StoredFile[] = [];
+  for (const orphan of orphans) {
+    const blob = await getFileBlob(orphan.id);
+    if (!blob) continue; // Vanished between report and recovery — skip, report stays honest.
+    const name = orphan.name || orphan.id;
+    recovered.push({
+      id: orphan.id,
+      name,
+      size: blob.size,
+      type: mimeFor(name),
+      hash: await hashBlob(blob),
+      moduleId: 'workspace',
+      folderId: null,
+      createdAt: orphan.createdAt || Date.now(),
+      updatedAt: Date.now(),
+      favorite: false,
+      notes: '',
+    });
+  }
+  if (recovered.length > 0) {
+    await saveStoredFiles([...recovered, ...existing]);
+  }
+  return recovered.length;
+}
+
+/**
+ * Removes metadata records whose blob content is already gone. Explicit
+ * user action only: those entries are broken (undownloadable) and block
+ * strict backup export, but no surviving file is touched.
+ */
+export async function removeMissingFileRecords(): Promise<number> {
+  const { missing } = await getFileIntegrityReport();
+  if (missing.length === 0) return 0;
+  const missingIds = new Set(missing.map((f) => f.id));
+  const files = await listStoredFiles();
+  await saveStoredFiles(files.filter((f) => !missingIds.has(f.id)));
+  return missing.length;
+}
+
 export async function findDuplicates(): Promise<StoredFile[][]> {
   const files = await listStoredFiles();
   const byHash = new Map<string, StoredFile[]>();
@@ -168,5 +249,5 @@ export async function downloadStoredFile(id: string): Promise<void> {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
