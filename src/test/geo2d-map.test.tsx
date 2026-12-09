@@ -106,12 +106,14 @@ const mocks = vi.hoisted(() => {
   class FakeTileLayer {
     url: string;
     options: FakeLayerOpts;
+    handlers: Record<string, () => void> = {};
     constructor(url: string, options?: FakeLayerOpts) {
       this.url = url;
       this.options = options ?? {};
       state.tileLayers.push(this);
     }
-    on() {
+    on(ev: string, cb: () => void) {
+      this.handlers[ev] = cb;
       return this;
     }
     addTo(map: { layers: unknown[] }) {
@@ -461,5 +463,64 @@ describe("Geo2D KML export includes circles", () => {
     } finally {
       createSpy.mockRestore();
     }
+  });
+});
+
+describe("Geo2D tile error detection", () => {
+  function baseTileHandlers() {
+    const layer = mocks.state.tileLayers[mocks.state.tileLayers.length - 1];
+    if (!layer) throw new Error("base tile layer was not created");
+    return layer.handlers;
+  }
+  const fire = (ev: "tileload" | "tileerror") => {
+    act(() => {
+      baseTileHandlers()[ev]?.();
+    });
+  };
+
+  it("shows the online tiles-error message after 3 consecutive failures, even after earlier successes", async () => {
+    await renderReady(makeData());
+    await waitFor(() => expect(baseTileHandlers()["tileerror"]).toBeTypeOf("function"));
+
+    // Historical successes must not suppress later failures (the old bug):
+    // a successful load, then a fresh streak of failures while zooming.
+    fire("tileload");
+    fire("tileerror");
+    fire("tileerror");
+    expect(screen.queryByText(t("ar", "mapTilesError"))).toBeNull();
+    fire("tileerror");
+    expect(await screen.findByText(t("ar", "mapTilesError"))).toBeTruthy();
+  });
+
+  it("shows the offline message when failures occur while offline", async () => {
+    await renderReady(makeData());
+    await waitFor(() => expect(baseTileHandlers()["tileerror"]).toBeTypeOf("function"));
+
+    act(() => {
+      window.dispatchEvent(new Event("offline"));
+    });
+    fire("tileload");
+    fire("tileerror");
+    fire("tileerror");
+    fire("tileerror");
+    expect(await screen.findByText(t("ar", "mapOfflineNotice"))).toBeTruthy();
+  });
+
+  it("a successful tile resets the streak and clears the error state", async () => {
+    await renderReady(makeData());
+    await waitFor(() => expect(baseTileHandlers()["tileerror"]).toBeTypeOf("function"));
+
+    fire("tileerror");
+    fire("tileerror");
+    fire("tileload"); // breaks the streak before the threshold
+    fire("tileerror");
+    fire("tileerror");
+    expect(screen.queryByText(t("ar", "mapTilesError"))).toBeNull();
+
+    fire("tileerror"); // third consecutive failure -> error
+    expect(await screen.findByText(t("ar", "mapTilesError"))).toBeTruthy();
+
+    fire("tileload"); // recovery clears the error
+    await waitFor(() => expect(screen.queryByText(t("ar", "mapTilesError"))).toBeNull());
   });
 });

@@ -77,7 +77,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-surface-50 dark:bg-surface-950">
       {/* Desktop sidebar */}
-      <aside className="hidden lg:flex fixed inset-y-0 w-64 flex-col glass border-e border-surface-200 dark:border-surface-800 z-30">
+      <aside className="hidden lg:flex fixed inset-y-0 w-64 flex-col overflow-y-auto glass border-e border-surface-200 dark:border-surface-800 z-30">
         <Brand />
         {navItems}
         <div className="mt-auto p-4 flex items-center justify-between">
@@ -92,7 +92,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-black/50 backdrop-blur-xs" onClick={() => setMobileOpen(false)} />
-          <aside className="absolute inset-y-0 start-0 w-72 glass flex flex-col py-4 animate-fade-up">
+          <aside className="absolute inset-y-0 start-0 w-72 glass flex flex-col overflow-y-auto py-4 animate-fade-up">
             <div className="flex items-center justify-between px-4 mb-4">
               <Brand compact />
               <button

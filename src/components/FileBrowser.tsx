@@ -38,6 +38,12 @@ import { FileTypeIcon } from '@/components/FileTypeIcon';
 import { EmptyState } from '@/components/EmptyState';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { Modal } from '@/components/Modal';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { PreviewModal } from '@/components/PreviewModal';
 
 type SortKey = 'name' | 'date' | 'size';
@@ -564,35 +570,40 @@ function FileActions({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="relative">
-      <button onClick={() => setOpen(!open)} aria-label="Actions" className="p-1.5 rounded-lg hover:bg-surface-200 dark:hover:bg-surface-700">
-        <MoreVertical size={16} />
-      </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute end-0 top-8 z-50 glass rounded-xl py-1.5 w-44 animate-fade-up">
-            <MenuItem icon={Eye} labelKey="preview" onClick={() => { onPreview(); setOpen(false); }} />
-            <MenuItem icon={StickyNote} labelKey="notes" onClick={() => { onNotes(); setOpen(false); }} />
-            {onArchive && (
-              <MenuItem
-                icon={Archive}
-                labelKey="archive"
-                onClick={() => {
-                  onArchive();
-                  setOpen(false);
-                }}
-              />
-            )}
-            <MenuItem icon={Pencil} labelKey="rename" onClick={() => { onRename(); setOpen(false); }} />
-            <MenuItem icon={FolderInput} labelKey="move" onClick={() => { onMove(); setOpen(false); }} />
-            <MenuItem icon={Copy} labelKey="duplicate" onClick={() => { onDuplicate(); setOpen(false); }} />
-            <MenuItem icon={Info} labelKey="info" onClick={() => { onInfo(); setOpen(false); }} />
-            <MenuItem icon={Trash2} labelKey="delete" onClick={() => { onDelete(); setOpen(false); }} danger />
-          </div>
-        </>
-      )}
-    </div>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <button aria-label="Actions" className="p-1.5 rounded-lg hover:bg-surface-200 dark:hover:bg-surface-700">
+          <MoreVertical size={16} />
+        </button>
+      </DropdownMenuTrigger>
+      {/* Portal + collision-aware positioning keep the menu fully on screen and
+          escape overflow-hidden / backdrop-filter ancestors (mobile RTL & LTR). */}
+      <DropdownMenuContent
+        align="end"
+        side="bottom"
+        sideOffset={4}
+        collisionPadding={12}
+        className="glass w-44 rounded-xl p-1.5 shadow-lg"
+      >
+        <MenuItem icon={Eye} labelKey="preview" onClick={() => { onPreview(); setOpen(false); }} />
+        <MenuItem icon={StickyNote} labelKey="notes" onClick={() => { onNotes(); setOpen(false); }} />
+        {onArchive && (
+          <MenuItem
+            icon={Archive}
+            labelKey="archive"
+            onClick={() => {
+              onArchive();
+              setOpen(false);
+            }}
+          />
+        )}
+        <MenuItem icon={Pencil} labelKey="rename" onClick={() => { onRename(); setOpen(false); }} />
+        <MenuItem icon={FolderInput} labelKey="move" onClick={() => { onMove(); setOpen(false); }} />
+        <MenuItem icon={Copy} labelKey="duplicate" onClick={() => { onDuplicate(); setOpen(false); }} />
+        <MenuItem icon={Info} labelKey="info" onClick={() => { onInfo(); setOpen(false); }} />
+        <MenuItem icon={Trash2} labelKey="delete" onClick={() => { onDelete(); setOpen(false); }} danger />
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -609,15 +620,17 @@ function MenuItem({
 }) {
   const { data } = useApp();
   return (
-    <button
-      onClick={onClick}
-      className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-sm transition-colors ${
-        danger ? 'text-red-500 hover:bg-red-500/10' : 'hover:bg-surface-100 dark:hover:bg-surface-800'
+    <DropdownMenuItem
+      onSelect={() => onClick()}
+      className={`w-full gap-2.5 px-3.5 py-2 text-sm transition-colors cursor-pointer rounded-none [&>svg]:size-[15px] ${
+        danger
+          ? 'text-red-500 hover:bg-red-500/10 focus:bg-red-500/10 focus:text-red-500'
+          : 'hover:bg-surface-100 dark:hover:bg-surface-800 focus:bg-surface-100 dark:focus:bg-surface-800'
       }`}
     >
       <Icon size={15} />
       {t(data.language, labelKey)}
-    </button>
+    </DropdownMenuItem>
   );
 }
 

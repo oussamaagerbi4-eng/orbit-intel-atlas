@@ -153,8 +153,7 @@ export function GeoPage() {
   const baseLayerRef = useRef<L.TileLayer | null>(null);
   const zoomControlRef = useRef<L.Control.Zoom | null>(null);
   const imgOverlayRef = useRef<L.ImageOverlay | null>(null);
-  const tileErrorsRef = useRef(0);
-  const tileLoadedRef = useRef(0);
+  const consecutiveTileErrorsRef = useRef(0);
   const initialBaseRef = useRef<MapBaseLayer>(settings.baseLayer);
 
   const [mapReady, setMapReady] = useState(false);
@@ -200,16 +199,16 @@ export function GeoPage() {
   }, []);
 
   const attachTileHandlers = useCallback((tl: L.TileLayer) => {
-    tileErrorsRef.current = 0;
-    tileLoadedRef.current = 0;
+    consecutiveTileErrorsRef.current = 0;
     tl.on('tileloadstart', () => setTileState((s) => (s === 'ready' ? s : 'loading')));
     tl.on('tileload', () => {
-      tileLoadedRef.current += 1;
+      // A successful tile breaks the failure streak and clears any error state.
+      consecutiveTileErrorsRef.current = 0;
       setTileState('ready');
     });
     tl.on('tileerror', () => {
-      tileErrorsRef.current += 1;
-      if (tileLoadedRef.current === 0 && tileErrorsRef.current >= 3) setTileState('error');
+      consecutiveTileErrorsRef.current += 1;
+      if (consecutiveTileErrorsRef.current >= 3) setTileState('error');
     });
   }, []);
 
