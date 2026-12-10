@@ -446,6 +446,8 @@ export function Geo3DPage() {
   const lastCameraRef = useRef<string | null>(null);
   const cameraTimerRef = useRef<number | null>(null);
   const pendingCameraRef = useRef<GeoCamera | null>(null);
+  // True only when we disabled doubleClickZoom for drawing and must restore it.
+  const drawZoomWasEnabledRef = useRef(false);
 
   // Camera saves are debounced: `moveend` fires for every animation frame of
   // a flight/pan, and each save rewrites the whole persisted app record.
@@ -683,6 +685,14 @@ export function Geo3DPage() {
           /* map already gone */
         }
       }
+      if (drawZoomWasEnabledRef.current) {
+        try {
+          created.doubleClickZoom?.enable();
+        } catch {
+          /* map already gone */
+        }
+        drawZoomWasEnabledRef.current = false;
+      }
       markerStore.forEach((m) => m.remove());
       markerStore.clear();
       handlesRef.current.forEach((m) => m.remove());
@@ -728,6 +738,27 @@ export function Geo3DPage() {
     if (!map || !mapReady) return;
     map.setProjection({ type: globe ? "globe" : "mercator" });
   }, [globe, mapReady]);
+
+  // While drawing route/zone/measure, double-tap must not trigger MapLibre's
+  // tap-zoom: it consumes the double-tap and suppresses the dblclick used to
+  // finish. Disable it for those tools only and restore the previous state
+  // on finish/cancel/tool-switch (this effect); map cleanup also restores.
+  // If it was already disabled before drawing, it is never enabled here.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const zoom = map.doubleClickZoom;
+    if (!zoom) return;
+    if (tool === "route" || tool === "zone" || tool === "measure") {
+      if (zoom.isEnabled()) {
+        zoom.disable();
+        drawZoomWasEnabledRef.current = true;
+      }
+    } else if (drawZoomWasEnabledRef.current) {
+      zoom.enable();
+      drawZoomWasEnabledRef.current = false;
+    }
+  }, [tool, mapReady]);
 
   // --- Offline administrative boundaries (cached in IndexedDB) ----------
   useEffect(() => {
@@ -2013,8 +2044,8 @@ export function Geo3DPage() {
               {t(lang, "g3Places")}
             </button>
           </div>
-          <div className="mt-1.5 max-w-sm pointer-events-auto">
-            <div className="flex gap-1.5">
+          <div className="mt-1.5 max-w-sm pointer-events-none">
+            <div className="flex gap-1.5 pointer-events-auto">
               <input
                 value={searchQuery}
                 onChange={(e) => onSearchQueryChange(e.target.value)}
@@ -2034,7 +2065,7 @@ export function Geo3DPage() {
               </button>
             </div>
             {(placeResults.length > 0 || onlineResults.length > 0) && (
-              <div className="mt-1.5 glass backdrop-blur-xl rounded-xl p-1.5 space-y-0.5 max-h-56 overflow-y-auto">
+              <div className="mt-1.5 glass backdrop-blur-xl rounded-xl p-1.5 space-y-0.5 max-h-56 overflow-y-auto pointer-events-auto">
                 {placeResults.length > 0 && (
                   <>
                     <p className="text-[10px] font-semibold text-surface-400 px-1.5 pt-1">
@@ -2084,7 +2115,7 @@ export function Geo3DPage() {
             )}
           </div>
           {draftHud && (
-            <div className="mt-1.5 flex items-center gap-2 pointer-events-auto">
+            <div className="mt-1.5 flex flex-wrap items-center gap-2 pointer-events-auto">
               <div
                 data-testid="geo3d-hud"
                 className="px-3 py-2 rounded-xl glass text-[11px] font-semibold text-accent-500 backdrop-blur"

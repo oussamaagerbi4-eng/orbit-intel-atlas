@@ -15,6 +15,14 @@ interface FakeMapInstance {
   sources: Record<string, unknown>;
   docReady: boolean;
   tilesSettled: boolean;
+  doubleClickZoom: {
+    enabled: boolean;
+    enableCalls: number;
+    disableCalls: number;
+    isEnabled(): boolean;
+    enable(): void;
+    disable(): void;
+  };
   setDataCounts: Record<string, number>;
   offCalls: Array<[string, unknown]>;
   isStyleLoaded(): boolean;
@@ -101,6 +109,22 @@ const mocks = vi.hoisted(() => {
     // settlement (tilesSettled, drives isStyleLoaded()/loaded()).
     docReady = true;
     tilesSettled = true;
+    doubleClickZoom = {
+      enabled: true,
+      enableCalls: 0,
+      disableCalls: 0,
+      isEnabled() {
+        return this.enabled;
+      },
+      enable() {
+        this.enableCalls++;
+        this.enabled = true;
+      },
+      disable() {
+        this.disableCalls++;
+        this.enabled = false;
+      },
+    };
     setDataCounts: Record<string, number> = {};
     offCalls: Array<[string, unknown]> = [];
     isStyleLoaded() {
@@ -1061,5 +1085,107 @@ describe("Geo3D rendered-source synchronization", () => {
     expect(map.handlers["styledata"]).toBeUndefined();
     expect(map.handlers["idle"]).toBeUndefined();
     clearSpy.mockRestore();
+  });
+});
+
+describe("Geo3D drawing doubleClickZoom lifecycle", () => {
+  it("route: disables double-click zoom while drawing and restores it on dblclick finish", async () => {
+    const map = await renderReady();
+    expect(map.doubleClickZoom.isEnabled()).toBe(true);
+
+    fireEvent.click(screen.getByText(t("ar", "g3Path")));
+    await waitFor(() => expect(map.doubleClickZoom.isEnabled()).toBe(false));
+    expect(map.doubleClickZoom.disableCalls).toBe(1);
+
+    clickAt(map, 36.8, 10.18);
+    clickAt(map, 36.9, 10.28);
+    await act(async () => {
+      map.handlers["dblclick"]?.({ preventDefault: () => undefined } as never);
+    });
+    await waitFor(() => expect(ctx.data.routes).toHaveLength(1));
+    await waitFor(() => expect(map.doubleClickZoom.isEnabled()).toBe(true));
+    expect(map.doubleClickZoom.enableCalls).toBeGreaterThanOrEqual(1);
+  });
+
+  it("zone: disables while drawing and restores on cancel without saving", async () => {
+    const map = await renderReady();
+    fireEvent.click(screen.getByText(t("ar", "g3Zone")));
+    await waitFor(() => expect(map.doubleClickZoom.isEnabled()).toBe(false));
+
+    clickAt(map, 36.8, 10.18);
+    fireEvent.click(screen.getByLabelText(t("ar", "cancel")));
+
+    await waitFor(() => expect(map.doubleClickZoom.isEnabled()).toBe(true));
+    expect(ctx.data.polygons).toHaveLength(0);
+  });
+
+  it("tool switch route→zone stays disabled (single disable); toggling off restores", async () => {
+    const map = await renderReady();
+    fireEvent.click(screen.getByText(t("ar", "g3Path")));
+    await waitFor(() => expect(map.doubleClickZoom.disableCalls).toBe(1));
+
+    fireEvent.click(screen.getByText(t("ar", "g3Zone")));
+    await waitFor(() => expect(screen.getByTestId("geo3d-hud")).toBeTruthy());
+    expect(map.doubleClickZoom.isEnabled()).toBe(false);
+    expect(map.doubleClickZoom.disableCalls).toBe(1);
+
+    fireEvent.click(screen.getByText(t("ar", "g3Zone"))); // toggle off
+    await waitFor(() => expect(map.doubleClickZoom.isEnabled()).toBe(true));
+  });
+
+  it("measure tool also disables double-click zoom while active", async () => {
+    const map = await renderReady();
+    fireEvent.click(screen.getByText(t("ar", "g3Measure")));
+    await waitFor(() => expect(map.doubleClickZoom.isEnabled()).toBe(false));
+    fireEvent.click(screen.getByLabelText(t("ar", "cancel")));
+    await waitFor(() => expect(map.doubleClickZoom.isEnabled()).toBe(true));
+  });
+
+  it("never enables double-click zoom that was already disabled before drawing", async () => {
+    const map = await renderReady();
+    map.doubleClickZoom.enabled = false; // previously disabled state
+
+    fireEvent.click(screen.getByText(t("ar", "g3Path")));
+    expect(map.doubleClickZoom.disableCalls).toBe(0);
+    clickAt(map, 36.8, 10.18);
+    clickAt(map, 36.9, 10.28);
+    await act(async () => {
+      map.handlers["dblclick"]?.({ preventDefault: () => undefined } as never);
+    });
+    await waitFor(() => expect(ctx.data.routes).toHaveLength(1));
+    expect(map.doubleClickZoom.enableCalls).toBe(0);
+    expect(map.doubleClickZoom.isEnabled()).toBe(false);
+  });
+
+  it("restores double-click zoom on unmount while drawing", async () => {
+    const map = await renderReady();
+    fireEvent.click(screen.getByText(t("ar", "g3Path")));
+    await waitFor(() => expect(map.doubleClickZoom.isEnabled()).toBe(false));
+
+    act(() => {
+      lastUnmount?.();
+    });
+    expect(map.doubleClickZoom.isEnabled()).toBe(true);
+    expect(map.doubleClickZoom.enableCalls).toBeGreaterThanOrEqual(1);
+  });
+
+  it("drawing HUD wraps on narrow screens (flex-wrap)", async () => {
+    await renderReady();
+    fireEvent.click(screen.getByText(t("ar", "g3Path")));
+    const hud = await screen.findByTestId("geo3d-hud");
+    expect(hud.parentElement?.classList.contains("flex-wrap")).toBe(true);
+  });
+
+  it("search overlay does not block map taps outside its controls", async () => {
+    await renderReady();
+    const input = screen.getByPlaceholderText(t("ar", "searchLocation"));
+    const outer = input.closest(".max-w-sm");
+    expect(outer?.classList.contains("pointer-events-none")).toBe(true);
+    expect(input.parentElement?.classList.contains("pointer-events-auto")).toBe(true);
+    // Search itself still works, and its results container re-enables pointer events.
+    fireEvent.change(input, { target: { value: "Sousse" } });
+    expect((await screen.findAllByText("سوسة", { exact: false })).length).toBeGreaterThan(0);
+    const results = document.querySelector("div[class*='overflow-y-auto']");
+    expect(results?.classList.contains("pointer-events-auto")).toBe(true);
   });
 });
