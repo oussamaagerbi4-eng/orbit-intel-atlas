@@ -6,6 +6,8 @@ import { AppProvider, useApp } from "@/context/AppContext";
 import { t } from "@/lib/i18n";
 import { DEFAULT_GEO_SETTINGS, type AppData } from "@/lib/dataStore";
 import { SettingsPage } from "@/screens/SettingsScreen";
+import { DashboardPage } from "@/screens/DashboardScreen";
+import { formatBytes } from "@/lib/fileService";
 
 const mocks = vi.hoisted(() => ({
   loadAppData: vi.fn(),
@@ -35,6 +37,19 @@ vi.mock("@/lib/fileService", async (importOriginal) => {
     getFileIntegrityReport: mocks.getFileIntegrityReport,
     recoverOrphanFiles: mocks.recoverOrphanFiles,
     removeMissingFileRecords: mocks.removeMissingFileRecords,
+  };
+});
+
+// DashboardPage renders <Link> cards; stub it as a plain anchor (no router here).
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-router")>();
+  return {
+    ...actual,
+    Link: ({ to, children, ...props }: { to?: unknown; children?: React.ReactNode }) => (
+      <a href={String(to)} {...props}>
+        {children}
+      </a>
+    ),
   };
 });
 
@@ -239,5 +254,131 @@ describe("Settings restore flow", () => {
     expect(mocks.prepareRestore).toHaveBeenCalledTimes(1);
     await act(async () => resolvePrepare(prepared));
     expect(await screen.findByText(t("ar", "restoreConfirmMerge"))).toBeTruthy();
+  });
+});
+
+describe("storage usage display (R5)", () => {
+  function stubEstimate(usage: number, quota: number): () => void {
+    const nav = window.navigator as unknown as Record<string, unknown>;
+    const hadStorage = Object.prototype.hasOwnProperty.call(nav, "storage");
+    const originalStorage = nav["storage"] as Record<string, unknown> | undefined;
+    const hadEstimate = originalStorage
+      ? Object.prototype.hasOwnProperty.call(originalStorage, "estimate")
+      : false;
+    const originalEstimate = originalStorage?.["estimate"];
+    const storage: Record<string, unknown> = originalStorage ?? {};
+    Object.defineProperty(storage, "estimate", {
+      value: async () => ({ usage, quota }),
+      configurable: true,
+    });
+    Object.defineProperty(nav, "storage", { value: storage, configurable: true });
+    return () => {
+      if (hadEstimate) {
+        Object.defineProperty(storage, "estimate", { value: originalEstimate, configurable: true });
+      } else {
+        delete storage["estimate"];
+      }
+      if (hadStorage) {
+        Object.defineProperty(nav, "storage", { value: originalStorage, configurable: true });
+      } else {
+        delete nav["storage"];
+      }
+    };
+  }
+
+  const fileMeta = {
+    id: "f_1",
+    name: "notes.txt",
+    size: 2048,
+    type: "text/plain",
+    hash: "hash",
+    moduleId: "workspace",
+    folderId: null,
+    createdAt: 1,
+    updatedAt: 1,
+    favorite: false,
+    notes: "",
+  };
+
+  async function renderDashboard() {
+    const utils = render(
+      <AppProvider>
+        <Probe />
+        <DashboardPage />
+      </AppProvider>,
+    );
+    await waitFor(() => expect(screen.getByText(t("ar", "storage"))).toBeTruthy());
+    return utils;
+  }
+
+  it("Settings: known quota shows quota line and the 85% low-space warning", async () => {
+    const restore = stubEstimate(900, 1000);
+    try {
+      await renderReady();
+      expect(await screen.findByText(`${t("ar", "storageQuota")}: ${formatBytes(1000)} · 90%`)).toBeTruthy();
+      expect(screen.getByText(t("ar", "storageLowSpace"))).toBeTruthy();
+      expect(screen.queryByText(t("ar", "storageCriticalSpace"))).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it("Settings: quota at 96% shows the critical warning", async () => {
+    const restore = stubEstimate(960, 1000);
+    try {
+      await renderReady();
+      expect(await screen.findByText(t("ar", "storageCriticalSpace"))).toBeTruthy();
+      expect(screen.queryByText(t("ar", "storageLowSpace"))).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it("Settings: unknown quota shows the unavailable note and falls back to total file size (not 0 B)", async () => {
+    mocks.listStoredFiles.mockResolvedValue([fileMeta]);
+    const restore = stubEstimate(0, 0);
+    try {
+      await renderReady();
+      expect(await screen.findByText(t("ar", "storageQuotaUnavailable"))).toBeTruthy();
+      expect(screen.getAllByText(formatBytes(2048)).length).toBeGreaterThan(0);
+      expect(screen.queryByText(t("ar", "storageLowSpace"))).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it("Dashboard: known quota shows quota line and low-space warning at 90%", async () => {
+    const restore = stubEstimate(900, 1000);
+    try {
+      await renderDashboard();
+      expect(await screen.findByText(t("ar", "storageLowSpace"))).toBeTruthy();
+      expect(screen.getByText(new RegExp(`${t("ar", "storageQuota")}: ${formatBytes(1000)}`))).toBeTruthy();
+    } finally {
+      restore();
+    }
+  });
+
+  it("Dashboard: quota at 96% shows the critical warning (not the low-space one)", async () => {
+    const restore = stubEstimate(960, 1000);
+    try {
+      await renderDashboard();
+      expect(await screen.findByText(t("ar", "storageCriticalSpace"))).toBeTruthy();
+      expect(screen.queryByText(t("ar", "storageLowSpace"))).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  it("Dashboard: unknown quota shows the unavailable note instead of a misleading figure", async () => {
+    mocks.listStoredFiles.mockResolvedValue([fileMeta]);
+    const restore = stubEstimate(0, 0);
+    try {
+      await renderDashboard();
+      expect(await screen.findByText(t("ar", "storageQuotaUnavailable"))).toBeTruthy();
+      expect(screen.queryByText(t("ar", "storageLowSpace"))).toBeNull();
+      expect(screen.queryByText(t("ar", "storageCriticalSpace"))).toBeNull();
+    } finally {
+      restore();
+    }
   });
 });

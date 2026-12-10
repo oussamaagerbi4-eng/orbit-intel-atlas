@@ -63,6 +63,7 @@ export function DashboardPage() {
   }, [files, data.projects]);
 
   const totalSize = files.reduce((acc, f) => acc + f.size, 0);
+  const storagePct = usage.quota > 0 ? (usage.usage / usage.quota) * 100 : 0;
 
   const cards: Array<{ label: TranslationKey; value: number | string; icon: React.ElementType; page: PageId; color: string }> = [
     { label: 'totalFiles', value: files.length, icon: Files, page: 'workspace', color: 'text-cyan-500 bg-cyan-500/10' },
@@ -145,22 +146,35 @@ export function DashboardPage() {
             <div className="space-y-3">
               <div className="flex justify-between text-xs">
                 <span className="text-surface-500">{t(lang, 'storageUsed')}</span>
-                <span className="font-semibold">{formatBytes(usage.usage || totalSize)}</span>
+                <span className="font-semibold">{formatBytes(usage.quota > 0 ? usage.usage : totalSize)}</span>
               </div>
               <div className="h-2 rounded-full bg-surface-200 dark:bg-surface-800 overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-linear-to-r from-accent-500 to-sky-400 transition-all duration-500"
+                  className={`h-full rounded-full transition-all duration-500 ${
+                    storagePct >= 95
+                      ? 'bg-red-500'
+                      : storagePct >= 85
+                        ? 'bg-amber-500'
+                        : 'bg-linear-to-r from-accent-500 to-sky-400'
+                  }`}
                   style={{
-                    width: usage.quota ? `${Math.min(100, (usage.usage / usage.quota) * 100)}%` : '4%',
+                    width: usage.quota ? `${Math.min(100, storagePct)}%` : '4%',
                   }}
                 />
               </div>
-              {usage.quota > 0 && (
+              {usage.quota > 0 ? (
                 <div className="flex justify-between text-[10px] text-surface-400">
                   <span>{t(lang, 'storageQuota')}: {formatBytes(usage.quota)}</span>
                   <span>{t(lang, 'storageType')}</span>
                 </div>
+              ) : (
+                <p className="text-[10px] text-surface-400">{t(lang, 'storageQuotaUnavailable')}</p>
               )}
+              {storagePct >= 95 ? (
+                <p className="text-[11px] text-red-500">{t(lang, 'storageCriticalSpace')}</p>
+              ) : storagePct >= 85 ? (
+                <p className="text-[11px] text-amber-500">{t(lang, 'storageLowSpace')}</p>
+              ) : null}
             </div>
           </section>
 

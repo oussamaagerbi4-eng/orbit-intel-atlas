@@ -173,9 +173,13 @@ export async function putFilesAndDataBulk(
 }
 
 export async function estimateStorageUsage(): Promise<{ usage: number; quota: number }> {
-  if (navigator.storage && navigator.storage.estimate) {
-    const est = await navigator.storage.estimate();
-    return { usage: est.usage ?? 0, quota: est.quota ?? 0 };
+  try {
+    if (navigator.storage && navigator.storage.estimate) {
+      const est = await navigator.storage.estimate();
+      return { usage: est.usage ?? 0, quota: est.quota ?? 0 };
+    }
+  } catch {
+    // A failed estimate is indistinguishable from an unknown quota.
   }
   return { usage: 0, quota: 0 };
 }

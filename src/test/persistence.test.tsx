@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppProvider, useApp } from "@/context/AppContext";
 import { DEFAULT_GEO_SETTINGS, type AppData, type Project } from "@/lib/dataStore";
+import { estimateStorageUsage } from "@/lib/fileStore";
 import type { StoredFile } from "@/lib/fileService";
 import { t } from "@/lib/i18n";
 
@@ -209,6 +210,107 @@ describe("AppContext persistence", () => {
     expect(api.files[0]?.id).toBe("f_1");
     expect(mocks.saveAppData).not.toHaveBeenCalled();
     expect(mocks.saveStoredFiles).not.toHaveBeenCalled();
+  });
+});
+
+describe("AppContext persistent-storage request (R5)", () => {
+  function stubStorage(value: unknown): () => void {
+    const nav = window.navigator as unknown as Record<string, unknown>;
+    const had = Object.prototype.hasOwnProperty.call(nav, "storage");
+    const original = nav["storage"];
+    Object.defineProperty(nav, "storage", { value, configurable: true });
+    return () => {
+      if (had) Object.defineProperty(nav, "storage", { value: original, configurable: true });
+      else delete nav["storage"];
+    };
+  }
+
+  it("does not call persist() when storage is already persistent", async () => {
+    const persist = vi.fn(async () => true);
+    const restore = stubStorage({ persisted: async () => true, persist });
+    try {
+      await renderReady();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(persist).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it("requests persist() once after load when not already persistent", async () => {
+    const persist = vi.fn(async () => true);
+    const restore = stubStorage({ persisted: async () => false, persist });
+    try {
+      await renderReady();
+      await waitFor(() => expect(persist).toHaveBeenCalledTimes(1));
+    } finally {
+      restore();
+    }
+  });
+
+  it("startup succeeds when persist() rejects", async () => {
+    const persist = vi.fn(async () => {
+      throw new Error("denied");
+    });
+    const restore = stubStorage({ persisted: async () => false, persist });
+    try {
+      await renderReady();
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByTestId("ready")).toHaveTextContent("true");
+      expect(persist).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("startup succeeds when persisted() rejects (persist is not called)", async () => {
+    const persist = vi.fn(async () => true);
+    const restore = stubStorage({
+      persisted: async () => {
+        throw new Error("persisted unavailable");
+      },
+      persist,
+    });
+    try {
+      await renderReady();
+      expect(ctx.ready).toBe(true);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(persist).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it("startup succeeds when the Storage API is absent", async () => {
+    const restore = stubStorage(undefined);
+    try {
+      await renderReady();
+      expect(ctx.ready).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it("estimateStorageUsage resolves {0,0} when estimate() rejects (no unhandled rejection)", async () => {
+    const restore = stubStorage({
+      estimate: async () => {
+        throw new Error("estimate unavailable");
+      },
+    });
+    try {
+      await expect(estimateStorageUsage()).resolves.toEqual({ usage: 0, quota: 0 });
+    } finally {
+      restore();
+    }
   });
 });
 

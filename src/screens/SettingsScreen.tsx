@@ -218,10 +218,22 @@ export function SettingsPage() {
             <div className="text-[11px] text-surface-400">{t(lang, 'totalSize')}</div>
           </div>
           <div className="rounded-xl bg-surface-100/60 dark:bg-surface-900/60 py-3">
-            <div className="text-lg font-extrabold">{formatBytes(usage.usage)}</div>
+            <div className="text-lg font-extrabold">{formatBytes(usage.quota > 0 ? usage.usage : totalSize)}</div>
             <div className="text-[11px] text-surface-400">{t(lang, 'storageUsed')}</div>
           </div>
         </div>
+        {usage.quota > 0 ? (
+          <p className="text-[11px] text-surface-400">
+            {t(lang, 'storageQuota')}: {formatBytes(usage.quota)} · {Math.min(100, Math.max(0, Math.round((usage.usage / usage.quota) * 100)))}%
+          </p>
+        ) : (
+          <p className="text-[11px] text-surface-400">{t(lang, 'storageQuotaUnavailable')}</p>
+        )}
+        {usage.quota > 0 && usage.usage / usage.quota >= 0.95 ? (
+          <p className="text-[11px] text-red-400">{t(lang, 'storageCriticalSpace')}</p>
+        ) : usage.quota > 0 && usage.usage / usage.quota >= 0.85 ? (
+          <p className="text-[11px] text-amber-500">{t(lang, 'storageLowSpace')}</p>
+        ) : null}
         <p className="text-[11px] text-surface-400">{t(lang, 'storageType')}</p>
         {integrity && (integrity.missing.length > 0 || integrity.orphans.length > 0) && (
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">

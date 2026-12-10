@@ -135,6 +135,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
       document.documentElement.lang = d.language;
       document.documentElement.dir = d.language === 'ar' ? 'rtl' : 'ltr';
       setReady(true);
+      // Best-effort persistent-storage request (never blocks startup): only
+      // when the browser exposes the API and storage is not already
+      // persistent. Unsupported/rejected APIs simply keep today's behavior.
+      try {
+        const storage =
+          typeof navigator !== 'undefined' ? (navigator.storage as StorageManager | undefined) : undefined;
+        if (storage && typeof storage.persisted === 'function' && typeof storage.persist === 'function') {
+          void (async () => {
+            try {
+              if (!(await storage.persisted())) await storage.persist();
+            } catch {
+              /* best effort */
+            }
+          })();
+        }
+      } catch {
+        /* best effort */
+      }
     })();
     return () => {
       cancelled = true;
