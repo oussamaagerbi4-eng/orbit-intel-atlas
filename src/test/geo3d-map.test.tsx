@@ -1249,9 +1249,28 @@ describe("Geo3D 3D buildings prototype (online vector source)", () => {
       type: "fill-extrusion",
       source: "buildings",
       "source-layer": "building",
-      minzoom: 14,
+      minzoom: 13,
     });
     expect((layers[0]!["layout"] as { visibility?: string }).visibility).toBe("none");
+
+    // Paint: real per-building colour wins; otherwise a height-graded palette.
+    const paint = layers[0]!["paint"] as Record<string, unknown>;
+    const colorExpr = paint["fill-extrusion-color"] as unknown[];
+    expect(colorExpr[0]).toBe("coalesce");
+    expect(colorExpr[1]).toEqual(["get", "colour"]);
+    const step = colorExpr[2] as unknown[];
+    expect(step[0]).toBe("step");
+    expect(step[1]).toEqual(["coalesce", ["get", "render_height"], 6]);
+    expect(step.slice(2).filter((_, i) => i % 2 === 1)).toEqual([6, 12, 25, 50]);
+    expect(step.slice(2).filter((_, i) => i % 2 === 0)).toHaveLength(5);
+    // Zero/invalid heights are floored so buildings never collapse invisibly.
+    expect(paint["fill-extrusion-height"]).toEqual([
+      "max",
+      ["coalesce", ["get", "render_height"], 6],
+      3,
+    ]);
+    expect(paint["fill-extrusion-base"]).toEqual(["coalesce", ["get", "render_min_height"], 0]);
+    expect(paint["fill-extrusion-vertical-gradient"]).toBe(true);
 
     // Default OFF state is applied to the map without any user toggle.
     await waitFor(() => expect(visibilityCallsFor("buildings-3d")).toContain("none"));

@@ -258,14 +258,37 @@ function buildStyle(): maplibregl.StyleSpecification {
         type: "fill-extrusion",
         source: "buildings",
         "source-layer": "building",
-        minzoom: 14,
+        // The OpenMapTiles building layer starts at zoom 13 in the source.
+        minzoom: 13,
         layout: { visibility: "none" },
         filter: ["any", ["!", ["has", "hide_3d"]], ["==", ["get", "hide_3d"], false]],
         paint: {
-          "fill-extrusion-color": ["coalesce", ["get", "colour"], "#a9bfd3"],
-          "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6],
+          // Real per-building colour wins when the tile carries it; otherwise
+          // a muted Mediterranean palette graded by height (sand → ochre →
+          // bronze → blue-grey), avoiding a single flat grey for every block.
+          "fill-extrusion-color": [
+            "coalesce",
+            ["get", "colour"],
+            [
+              "step",
+              ["coalesce", ["get", "render_height"], 6],
+              "#dbc7a3",
+              6,
+              "#cda87f",
+              12,
+              "#b38b62",
+              25,
+              "#8fa3b5",
+              50,
+              "#6d8aa3",
+            ],
+          ],
+          // Floor of 3m: zero/invalid source heights stay visible instead of
+          // collapsing to invisible extrusions.
+          "fill-extrusion-height": ["max", ["coalesce", ["get", "render_height"], 6], 3],
           "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
           "fill-extrusion-opacity": 0.85,
+          "fill-extrusion-vertical-gradient": true,
         },
       },
       {
