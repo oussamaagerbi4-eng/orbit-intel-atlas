@@ -10,6 +10,7 @@ import { Geo3DPage } from "@/screens/Geo3DScreen";
 interface FakeMapInstance {
   handlers: Record<string, (e: never) => void>;
   flyToCalls: Array<{ center: [number, number]; zoom?: number }>;
+  easeToCalls: unknown[];
   queryImpl: ((layers: string[]) => unknown[]) | null;
   removed: boolean;
   sources: Record<string, unknown>;
@@ -176,7 +177,10 @@ const mocks = vi.hoisted(() => {
     }
     setTerrain() {}
     setProjection() {}
-    easeTo() {}
+    easeToCalls: unknown[] = [];
+    easeTo(x?: unknown) {
+      this.easeToCalls.push(x);
+    }
     fitBounds() {}
     flyTo(x: { center: [number, number]; zoom?: number }) {
       this.flyToCalls.push(x);
@@ -229,6 +233,20 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("maplibre-gl", () => ({ default: mocks.maplibre }));
 
+// The offline banner's <Link> needs a router context; stub it as a plain
+// anchor so offline-state rendering can be tested in isolation.
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-router")>();
+  return {
+    ...actual,
+    Link: ({ to, children, ...props }: { to?: unknown; children?: React.ReactNode }) => (
+      <a href={String(to)} {...props}>
+        {children}
+      </a>
+    ),
+  };
+});
+
 const storeMocks = vi.hoisted(() => ({
   loadAppData: vi.fn(),
   saveAppData: vi.fn(),
@@ -236,6 +254,7 @@ const storeMocks = vi.hoisted(() => ({
   saveStoredFiles: vi.fn(),
   downloadOfflinePack: vi.fn(),
   getOfflineTileStats: vi.fn(),
+  getOfflineStorageStats: vi.fn(),
 }));
 
 vi.mock("@/lib/dataStore", async (importOriginal) => {
@@ -251,6 +270,7 @@ vi.mock("@/lib/offlineTiles", async (importOriginal) => {
     ...actual,
     downloadOfflinePack: storeMocks.downloadOfflinePack,
     getOfflineTileStats: storeMocks.getOfflineTileStats,
+    getOfflineStorageStats: storeMocks.getOfflineStorageStats,
   };
 });
 
@@ -354,6 +374,13 @@ beforeEach(() => {
     aborted: false,
   });
   storeMocks.getOfflineTileStats.mockResolvedValue({ totalTiles: 0, totalBytes: 0, packs: [] });
+  storeMocks.getOfflineStorageStats.mockResolvedValue({
+    totalTiles: 0,
+    totalBytes: 0,
+    runtime: { tiles: 0, bytes: 0 },
+    layers: {},
+    packs: [],
+  });
 });
 
 describe("Geo3D map stability", () => {
@@ -1274,5 +1301,99 @@ describe("Geo3D 3D buildings prototype (online vector source)", () => {
     });
     await renderReady();
     await waitFor(() => expect(visibilityCallsFor("buildings-3d")).toContain("visible"));
+  });
+});
+
+describe("Geo3D initial camera, tilt zoom and DEM offline hint", () => {
+  function setOnLine(value: boolean) {
+    Object.defineProperty(window.navigator, "onLine", { value, configurable: true });
+  }
+
+  it("starts tilted at zoom 8.5 over Tunisia when no camera is saved", async () => {
+    const map = await renderReady();
+    expect(map.opts.zoom).toBe(8.5);
+    expect(map.opts.pitch).toBe(50);
+    expect(map.opts.center).toEqual([9.56, 33.89]);
+    // Online by default in jsdom: no DEM hint.
+    expect(screen.queryByTestId("geo3d-dem-offline-hint")).toBeNull();
+  });
+
+  it("restores a saved camera exactly (terrain defaults not applied)", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        camera: { center: [10.5, 36.8], zoom: 5, pitch: 0, bearing: 15 },
+      },
+    });
+    const map = await renderReady();
+    expect(map.opts.zoom).toBe(5);
+    expect(map.opts.pitch).toBe(0);
+    expect(map.opts.center).toEqual([10.5, 36.8]);
+  });
+
+  it("Tilt raises zoom to 9 when below it, and restores pitch 0 without touching zoom", async () => {
+    const map = await renderReady(); // starts at zoom 8.5, pitch 50 (unsaved default)
+    fireEvent.click(screen.getAllByText(t("ar", "layers"))[0]!);
+    fireEvent.click(screen.getAllByText(t("ar", "g3Tilt"))[0]!);
+    const on = map.easeToCalls[map.easeToCalls.length - 1] as { pitch?: number; zoom?: number };
+    expect(on.pitch).toBe(65);
+    expect(on.zoom).toBe(9);
+
+    fireEvent.click(screen.getAllByText(t("ar", "g3Tilt"))[0]!);
+    const off = map.easeToCalls[map.easeToCalls.length - 1] as { pitch?: number; zoom?: number };
+    expect(off.pitch).toBe(0);
+    expect(off.zoom).toBeUndefined();
+  });
+
+  it("Tilt does not lower an already-closer zoom", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        camera: { center: [10.5, 36.8], zoom: 12, pitch: 0, bearing: 0 },
+      },
+    });
+    const map = await renderReady();
+    fireEvent.click(screen.getAllByText(t("ar", "layers"))[0]!);
+    fireEvent.click(screen.getAllByText(t("ar", "g3Tilt"))[0]!);
+    const on = map.easeToCalls[map.easeToCalls.length - 1] as { pitch?: number; zoom?: number };
+    expect(on.pitch).toBe(65);
+    expect(on.zoom).toBeUndefined();
+  });
+
+  it("shows the DEM offline hint when offline with no DEM data, and hides it once a DEM pack exists", async () => {
+    setOnLine(false);
+    try {
+      const first = await renderReady();
+      await waitFor(() => expect(screen.getByTestId("geo3d-dem-offline-hint")).toBeTruthy());
+      expect(first).toBeTruthy();
+      act(() => lastUnmount?.());
+
+      storeMocks.getOfflineStorageStats.mockResolvedValue({
+        totalTiles: 42,
+        totalBytes: 2048,
+        runtime: { tiles: 0, bytes: 0 },
+        layers: { dem: { tiles: 42, bytes: 2048 } },
+        packs: [
+          {
+            packId: "dem-tn-overview",
+            layer: "dem",
+            tileCount: 42,
+            sizeBytes: 2048,
+            downloadedAt: 0,
+            minZoom: 6,
+            maxZoom: 9,
+          },
+        ],
+      });
+      await renderReady();
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId("geo3d-dem-offline-hint")).toBeNull();
+    } finally {
+      setOnLine(true);
+    }
   });
 });

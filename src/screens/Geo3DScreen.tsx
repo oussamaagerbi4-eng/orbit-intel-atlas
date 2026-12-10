@@ -564,8 +564,10 @@ export function Geo3DPage() {
         center: cam ? [cam.center[0], cam.center[1]] : [TUNISIA_CENTER[1], TUNISIA_CENTER[0]],
         // Clamp a restored camera saved before this ceiling existed (older
         // records may hold zoom up to 22); maxZoom below enforces it after.
-        zoom: cam ? Math.min(cam.zoom, GEO3D_MAX_ZOOM) : 4.6,
-        pitch: cam?.pitch ?? 0,
+        // No saved camera: start tilted at a zoom where relief is visible.
+        // A saved camera is always restored exactly as-is (clamped above).
+        zoom: cam ? Math.min(cam.zoom, GEO3D_MAX_ZOOM) : 8.5,
+        pitch: cam?.pitch ?? 50,
         bearing: cam?.bearing ?? 0,
         maxZoom: GEO3D_MAX_ZOOM,
         maxPitch: 85,
@@ -898,7 +900,17 @@ export function Geo3DPage() {
     if (!map) return;
     const next = !tilted;
     setTilted(next);
-    map.easeTo({ pitch: next ? 65 : 0, duration: 700 });
+    if (next) {
+      // Relief is only perceptible when tilted AND zoomed in: raise the
+      // zoom to at least 9 when needed, never lower an existing closer zoom.
+      map.easeTo({
+        pitch: 65,
+        ...(map.getZoom() < 9 ? { zoom: 9 } : {}),
+        duration: 700,
+      });
+    } else {
+      map.easeTo({ pitch: 0, duration: 700 });
+    }
   }
 
   // --- Feature sources ----------------------------------------------------
@@ -2015,6 +2027,13 @@ export function Geo3DPage() {
   const confirmMessage =
     confirmDel && "ref" in confirmDel ? t(lang, "confirmDeleteItem") : t(lang, "confirmDeleteItem");
 
+  // Terrain needs DEM tiles: online they stream via the tiu-tile protocol;
+  // offline only downloaded packs / previously cached DEM tiles exist.
+  const hasDemData =
+    (storageStats?.layers?.dem?.tiles ?? 0) > 0 ||
+    (storageStats?.packs.some((p) => p.layer === "dem") ?? false);
+  const showDemOfflineHint = !online && storageStats !== null && !hasDemData;
+
   return (
     <div className="space-y-3 max-w-7xl mx-auto">
       {!online && (
@@ -2023,6 +2042,15 @@ export function Geo3DPage() {
           <Link to={PAGE_PATHS.geo} className="underline whitespace-nowrap">
             {t(lang, "g3Open2d")}
           </Link>
+        </div>
+      )}
+      {showDemOfflineHint && (
+        <div
+          data-testid="geo3d-dem-offline-hint"
+          className="glass rounded-2xl p-3 flex items-center gap-2 text-xs text-amber-500"
+        >
+          <Mountain size={15} className="shrink-0" />
+          <span>{t(lang, "g3DemOfflineHint")}</span>
         </div>
       )}
 
