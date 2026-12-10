@@ -1,10 +1,11 @@
 import {
   deleteFileBlob,
+  estimateStorageUsage,
   getFileBlob,
   getData,
   listFileBlobRecords,
   putData,
-  putFileBlob,
+  putFilesAndDataBulk,
   type FileBlobRecordInfo,
 } from './fileStore';
 
@@ -86,12 +87,48 @@ export interface ImportResult {
   error?: string;
 }
 
-export async function importFile(
+/** Slack left unallocated by the import preflight, on top of the file size. */
+const QUOTA_SAFETY_MARGIN_BYTES = 1024 * 1024;
+
+// Same-tab imports run one at a time: each import is a read-modify-write
+// cycle over the stored-files list, so concurrent calls could lose a
+// record. (Cross-tab races remain a known, separate limitation.)
+let importQueue: Promise<unknown> = Promise.resolve();
+
+export function importFile(
+  file: globalThis.File,
+  moduleId: FileModule,
+  folderId: string | null
+): Promise<ImportResult> {
+  const run = importQueue.then(() => importFileInternal(file, moduleId, folderId));
+  importQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+async function importFileInternal(
   file: globalThis.File,
   moduleId: FileModule,
   folderId: string | null
 ): Promise<ImportResult> {
   try {
+    // Free-space preflight BEFORE hashing (which loads the whole file into
+    // memory): advisory only — an unknown quota (0) never blocks, and the
+    // atomic transaction below stays the authoritative outcome. A failed
+    // estimate is treated exactly like an unknown quota: import proceeds.
+    let usage = 0;
+    let quota = 0;
+    try {
+      ({ usage, quota } = await estimateStorageUsage());
+    } catch {
+      usage = 0;
+      quota = 0;
+    }
+    if (quota > 0 && quota - usage < file.size + QUOTA_SAFETY_MARGIN_BYTES) {
+      return { ok: false, error: 'Insufficient storage space for this file.' };
+    }
     const existing = await listStoredFiles();
     const hash = await hashBlob(file);
     const dup = existing.find((f) => f.hash === hash && f.size === file.size);
@@ -100,7 +137,6 @@ export async function importFile(
     }
     const id = `f_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     const blob = new Blob([file], { type: mimeFor(file.name) });
-    await putFileBlob(id, blob, file.name);
 
     const rec: StoredFile = {
       id,
@@ -116,12 +152,23 @@ export async function importFile(
       notes: '',
     };
     const next = [rec, ...existing];
-    await saveStoredFiles(next);
+    // Blob + metadata commit in ONE transaction or not at all: a failed
+    // import can no longer leave an orphan blob behind.
+    await putFilesAndDataBulk([{ id, blob, name: file.name }], [{ id: KEY, value: next }]);
 
     const stored = await getFileBlob(id);
     if (!stored || stored.size === 0) {
-      await deleteFileBlob(id);
-      await saveStoredFiles(existing);
+      // Restore the old metadata FIRST and only delete the new blob once
+      // that succeeds: if restoring fails, keep the blob (a recoverable
+      // orphan) rather than leave a record pointing at missing content.
+      try {
+        await saveStoredFiles(existing);
+      } catch {
+        return { ok: false, error: 'File could not be stored safely. Import aborted.' };
+      }
+      // Best-effort: a failed delete leaves a recoverable orphan blob;
+      // the import has already been rolled back and reported as failed.
+      await deleteFileBlob(id).catch(() => undefined);
       return { ok: false, error: 'File could not be stored safely. Import aborted.' };
     }
     return { ok: true, file: rec };
