@@ -173,6 +173,16 @@ function buildStyle(): maplibregl.StyleSpecification {
         maxzoom: 15,
         attribution: "Terrain: Mapzen / AWS Open Data",
       },
+      // Online-only vector buildings (OpenFreeMap planet, OpenMapTiles schema:
+      // source-layer "building" with render_height/render_min_height/colour/
+      // hide_3d). TileJSON `url` form so the dated tile path stays current;
+      // the source maxzoom is 14 and MapLibre overzooms beyond it. Data ©
+      // OpenStreetMap contributors (ODbL) via OpenFreeMap/OpenMapTiles.
+      buildings: {
+        type: "vector",
+        url: "https://tiles.openfreemap.org/planet",
+        attribution: "© OpenStreetMap contributors · OpenFreeMap / OpenMapTiles",
+      },
       lines: { type: "geojson", data: emptyFc },
       zones: { type: "geojson", data: emptyFc },
       draft: { type: "geojson", data: emptyFc },
@@ -238,6 +248,25 @@ function buildStyle(): maplibregl.StyleSpecification {
         type: "line",
         source: "delbound",
         paint: { "line-color": "#f59e0b", "line-width": 0.8, "line-opacity": 0.45, "line-dasharray": [1, 1.4] },
+      },
+      {
+        // 3D buildings prototype (online only, OFF by default): genuine
+        // fill-extrusion from the verified OpenMapTiles "building" layer.
+        // Heights come from render_height (already derived from levels at
+        // tile generation); parts hidden via hide_3d are skipped.
+        id: "buildings-3d",
+        type: "fill-extrusion",
+        source: "buildings",
+        "source-layer": "building",
+        minzoom: 14,
+        layout: { visibility: "none" },
+        filter: ["any", ["!", ["has", "hide_3d"]], ["==", ["get", "hide_3d"], false]],
+        paint: {
+          "fill-extrusion-color": ["coalesce", ["get", "colour"], "#a9bfd3"],
+          "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6],
+          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
+          "fill-extrusion-opacity": 0.85,
+        },
       },
       {
         id: "zone-fill",
@@ -801,6 +830,17 @@ export function Geo3DPage() {
     if (!map || !mapReady) return;
     map.setLayoutProperty("del-line", "visibility", vis.delegations === false ? "none" : "visible");
   }, [vis.delegations, mapReady]);
+
+  // 3D buildings: OFF unless explicitly enabled (undefined counts as OFF).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    map.setLayoutProperty(
+      "buildings-3d",
+      "visibility",
+      vis.buildings === true ? "visible" : "none",
+    );
+  }, [vis.buildings, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -2273,6 +2313,7 @@ export function Geo3DPage() {
                         ["tunisiaOverlay", "layerTunisia"],
                         ["governorates", "layerGovernorates"],
                         ["delegations", "layerDelegations"],
+                        ["buildings", "layerBuildings3d"],
                       ] as Array<[keyof typeof vis, TranslationKey]>
                     ).map(([k, label]) => (
                       <button

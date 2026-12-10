@@ -147,6 +147,8 @@ export interface GeoLayerVisibility {
   /** Optional for backward compatibility with older saved records (undefined = visible). */
   governorates?: boolean | undefined;
   delegations?: boolean | undefined;
+  /** Optional 3D buildings layer (undefined = OFF; unlike the flags above). */
+  buildings?: boolean | undefined;
 }
 
 /** Last 3D-map camera position, restored when returning to Geo3D. Center is [lng, lat]. */

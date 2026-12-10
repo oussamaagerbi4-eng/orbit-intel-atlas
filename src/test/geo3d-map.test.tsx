@@ -171,7 +171,9 @@ const mocks = vi.hoisted(() => {
     getBearing() {
       return this.bearingVal;
     }
-    setLayoutProperty() {}
+    setLayoutProperty(...args: unknown[]) {
+      state.layoutCalls.push(args);
+    }
     setTerrain() {}
     setProjection() {}
     easeTo() {}
@@ -198,6 +200,7 @@ const mocks = vi.hoisted(() => {
   const state = {
     instances: [] as FakeMap[],
     markers: [] as FakeMarker[],
+    layoutCalls: [] as unknown[][],
     failNextConstruction: false,
     protocols: {} as Record<string, unknown>,
   };
@@ -337,6 +340,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.state.instances.length = 0;
   mocks.state.markers.length = 0;
+  mocks.state.layoutCalls.length = 0;
   mocks.state.failNextConstruction = false;
   storeMocks.loadAppData.mockResolvedValue(makeData());
   storeMocks.saveAppData.mockResolvedValue(undefined);
@@ -1187,5 +1191,88 @@ describe("Geo3D drawing doubleClickZoom lifecycle", () => {
     expect((await screen.findAllByText("سوسة", { exact: false })).length).toBeGreaterThan(0);
     const results = document.querySelector("div[class*='overflow-y-auto']");
     expect(results?.classList.contains("pointer-events-auto")).toBe(true);
+  });
+});
+
+describe("Geo3D 3D buildings prototype (online vector source)", () => {
+  interface StyleLike {
+    sources?: Record<string, { type?: string; url?: string }>;
+    layers?: Array<Record<string, unknown>>;
+  }
+  function styleOf(map: FakeMapInstance): StyleLike {
+    return (map as unknown as { opts: { style?: StyleLike } }).opts.style ?? {};
+  }
+  function visibilityCallsFor(layerId: string): string[] {
+    return mocks.state.layoutCalls
+      .filter((c) => c[0] === layerId && c[1] === "visibility")
+      .map((c) => String(c[2]));
+  }
+
+  it("registers the verified buildings source and a single fill-extrusion layer, OFF by default", async () => {
+    const map = await renderReady();
+    const style = styleOf(map);
+
+    expect(style.sources?.["buildings"]).toMatchObject({
+      type: "vector",
+      url: "https://tiles.openfreemap.org/planet",
+    });
+    const layers = (style.layers ?? []).filter((l) => l["id"] === "buildings-3d");
+    expect(layers).toHaveLength(1);
+    expect(layers[0]).toMatchObject({
+      type: "fill-extrusion",
+      source: "buildings",
+      "source-layer": "building",
+      minzoom: 14,
+    });
+    expect((layers[0]!["layout"] as { visibility?: string }).visibility).toBe("none");
+
+    // Default OFF state is applied to the map without any user toggle.
+    await waitFor(() => expect(visibilityCallsFor("buildings-3d")).toContain("none"));
+    expect(ctx.data.geoSettings.visibility.buildings).toBeUndefined();
+  });
+
+  it("toggle enables and disables the layer immediately, persisting the preference", async () => {
+    const map = await renderReady();
+    fireEvent.click(screen.getAllByText(t("ar", "layers"))[0]!);
+    const toggle = await screen.findByText(t("ar", "layerBuildings3d"));
+    expect(map.doubleClickZoom).toBeTruthy(); // sanity: unrelated handlers intact
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(ctx.data.geoSettings.visibility.buildings).toBe(true));
+    await waitFor(() => expect(visibilityCallsFor("buildings-3d")).toContain("visible"));
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(ctx.data.geoSettings.visibility.buildings).toBe(false));
+    await waitFor(() => {
+      const calls = visibilityCallsFor("buildings-3d");
+      expect(calls[calls.length - 1]).toBe("none");
+    });
+  });
+
+  it("does not duplicate source/layer registration on remount; map still initializes if tiles never arrive", async () => {
+    const first = await renderReady();
+    const style1 = styleOf(first);
+    expect((style1.layers ?? []).filter((l) => l["id"] === "buildings-3d")).toHaveLength(1);
+    act(() => lastUnmount?.());
+
+    const second = await renderReady();
+    const style2 = styleOf(second);
+    expect(Object.keys(style2.sources ?? {}).filter((k) => k === "buildings")).toHaveLength(1);
+    expect((style2.layers ?? []).filter((l) => l["id"] === "buildings-3d")).toHaveLength(1);
+    // Map initialized and ready despite the mock vector source never
+    // delivering tiles (no setData/tiles are required for creation).
+    expect(second.sources["buildings"]).toBeUndefined();
+  });
+
+  it("preference saved ON in settings shows the layer on load", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        visibility: { ...DEFAULT_GEO_SETTINGS.visibility, buildings: true },
+      },
+    });
+    await renderReady();
+    await waitFor(() => expect(visibilityCallsFor("buildings-3d")).toContain("visible"));
   });
 });
