@@ -1,6 +1,162 @@
 {
-  "capturedAt": "2026-12-09T23:34:01.509208+00:00",
+  "capturedAt": "2026-12-10T20:33:43.575242+00:00",
   "entries": [
+    {
+      "id": "2c4e6b4755593f86622b295a8ad9f7ff71b61056",
+      "shortId": "2c4e6b4",
+      "date": "2026-12-10T21:26:35+01:00",
+      "subject": "feat: add persistent storage protection and usage warnings",
+      "merge": false,
+      "files": [
+        "src/context/AppContext.tsx",
+        "src/lib/fileStore.ts",
+        "src/lib/i18n.ts",
+        "src/screens/DashboardScreen.tsx",
+        "src/screens/SettingsScreen.tsx",
+        "src/test/persistence.test.tsx",
+        "src/test/settings-backup.test.tsx"
+      ]
+    },
+    {
+      "id": "e64ee5b2ced3b1239a9a78388bb6e93ce878aba4",
+      "shortId": "e64ee5b",
+      "date": "2026-12-10T20:34:56+01:00",
+      "subject": "fix: harden file import storage safety",
+      "merge": false,
+      "files": [
+        "src/lib/fileService.ts",
+        "src/test/file-import.test.ts"
+      ]
+    },
+    {
+      "id": "7fec55b0939ac138c6e1bebd6900d119931ee941",
+      "shortId": "7fec55b",
+      "date": "2026-12-10T20:05:28+01:00",
+      "subject": "fix: protect against silent persistence failures",
+      "merge": false,
+      "files": [
+        "src/context/AppContext.tsx",
+        "src/test/persistence.test.tsx"
+      ]
+    },
+    {
+      "id": "ad02eed6d9368e96b3d0afe5d9b3991a8a93968c",
+      "shortId": "ad02eed",
+      "date": "2026-12-10T19:37:53+01:00",
+      "subject": "fix: migrate legacy Geo3D camera and add DEM failure diagnostics",
+      "merge": false,
+      "files": [
+        "src/lib/i18n.ts",
+        "src/lib/offlineProtocol.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/geo3d-rtl.test.tsx",
+        "src/test/offline-protocol.test.ts"
+      ]
+    },
+    {
+      "id": "2275518661c3f948c2d71c0cb3bf2cf132a8c458",
+      "shortId": "2275518",
+      "date": "2026-12-10T19:02:11+01:00",
+      "subject": "feat: improve Geo3D building colors and visibility",
+      "merge": false,
+      "files": [
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d-map.test.tsx"
+      ]
+    },
+    {
+      "id": "cc50671a086b43c30d9d7ab3479b0b0ca8a949f5",
+      "shortId": "cc50671",
+      "date": "2026-12-10T18:42:48+01:00",
+      "subject": "fix: improve Geo3D terrain visibility and offline hint",
+      "merge": false,
+      "files": [
+        "src/lib/i18n.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d-map.test.tsx"
+      ]
+    },
+    {
+      "id": "a74c42456cf9194bbf44fe86ae1e80e975c59369",
+      "shortId": "a74c424",
+      "date": "2026-12-10T18:12:32+01:00",
+      "subject": "feat: add optional online 3D buildings to Geo3D",
+      "merge": false,
+      "files": [
+        "src/lib/dataStore.ts",
+        "src/lib/i18n.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d-map.test.tsx"
+      ]
+    },
+    {
+      "id": "0957a7d95994389c0b90b7d2f2c69e9a64b1153f",
+      "shortId": "0957a7d",
+      "date": "2026-12-10T17:23:52+01:00",
+      "subject": "fix: improve Geo3D mobile drawing interactions",
+      "merge": false,
+      "files": [
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d-map.test.tsx"
+      ]
+    },
+    {
+      "id": "fb0c2b94b26f27a14b96ff47d2bc55b11f6751f9",
+      "shortId": "fb0c2b9",
+      "date": "2026-12-10T16:54:16+01:00",
+      "subject": "fix: correct Geo3D Arabic RTL and Tunisia border",
+      "merge": false,
+      "files": [
+        "bun.lock",
+        "package-lock.json",
+        "package.json",
+        "src/lib/offlineProtocol.ts",
+        "src/lib/tunisiaData.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/geo3d-rtl.test.tsx",
+        "src/test/geo3d.test.ts",
+        "src/test/offline-protocol.test.ts"
+      ]
+    },
+    {
+      "id": "3c4eae9cde9b0af686e5b95f1cbb230bc836bb4f",
+      "shortId": "3c4eae9",
+      "date": "2026-12-10T13:52:09+01:00",
+      "subject": "fix: ensure Geo3D objects render independently of tile loading",
+      "merge": false,
+      "files": [
+        "src/lib/geo3d.ts",
+        "src/lib/offlineProtocol.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/geo3d.test.ts",
+        "src/test/offline-protocol.test.ts"
+      ]
+    },
+    {
+      "id": "e374883ff98b21526e5a94fe7a5077cc55d42ed7",
+      "shortId": "e374883",
+      "date": "2026-12-10T01:01:09+01:00",
+      "subject": "fix: improve offline PWA app shell reliability",
+      "merge": false,
+      "files": [
+        "src/lib/register-sw.ts",
+        "src/test/register-sw.test.ts",
+        "vite.config.ts"
+      ]
+    },
+    {
+      "id": "501c447c95a9723eb0f0b878166a3b96f5f01bc5",
+      "shortId": "501c447",
+      "date": "2026-12-10T00:34:54+01:00",
+      "subject": "chore: refresh change-history snapshot",
+      "merge": false,
+      "files": [
+        "src/lib/change-history.json"
+      ]
+    },
     {
       "id": "41ddd5432a2c34ad759d521eba41f9bd9e6f760c",
       "shortId": "41ddd54",
