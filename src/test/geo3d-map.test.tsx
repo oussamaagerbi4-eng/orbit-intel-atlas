@@ -13,6 +13,12 @@ interface FakeMapInstance {
   queryImpl: ((layers: string[]) => unknown[]) | null;
   removed: boolean;
   sources: Record<string, unknown>;
+  docReady: boolean;
+  tilesSettled: boolean;
+  setDataCounts: Record<string, number>;
+  offCalls: Array<[string, unknown]>;
+  isStyleLoaded(): boolean;
+  loaded(): boolean;
   opts: {
     center?: [number, number];
     zoom?: number;
@@ -33,8 +39,10 @@ const mocks = vi.hoisted(() => {
   class FakeMarker {
     element: unknown;
     lngLat: [number, number] | null = null;
+    removed = false;
     constructor(opts?: { element?: unknown }) {
       this.element = opts?.element;
+      state.markers.push(this);
     }
     setLngLat(ll: [number, number]) {
       this.lngLat = ll;
@@ -47,7 +55,7 @@ const mocks = vi.hoisted(() => {
       return this;
     }
     remove() {
-      return this;
+      this.removed = true;
     }
     getElement() {
       return this.element;
@@ -88,8 +96,26 @@ const mocks = vi.hoisted(() => {
       }
       state.instances.push(this);
     }
+    // Two distinct readiness axes, mirroring real MapLibre: the style
+    // document/sources (docReady, gates getSource) vs raster/DEM tile
+    // settlement (tilesSettled, drives isStyleLoaded()/loaded()).
+    docReady = true;
+    tilesSettled = true;
+    setDataCounts: Record<string, number> = {};
+    offCalls: Array<[string, unknown]> = [];
+    isStyleLoaded() {
+      return this.tilesSettled;
+    }
+    loaded() {
+      return this.tilesSettled;
+    }
     on(ev: string, cb: (e: never) => void) {
       this.handlers[ev] = cb;
+      return this;
+    }
+    off(ev: string, cb?: unknown) {
+      this.offCalls.push([ev, cb]);
+      if (cb && this.handlers[ev] === cb) delete this.handlers[ev];
       return this;
     }
     addControl() {}
@@ -101,8 +127,10 @@ const mocks = vi.hoisted(() => {
       return this.queryImpl ? this.queryImpl(opts?.layers ?? []) : [];
     }
     getSource(id: string) {
+      if (!this.docReady) return undefined;
       return {
         setData: (d: unknown) => {
+          this.setDataCounts[id] = (this.setDataCounts[id] ?? 0) + 1;
           this.sources[id] = d;
         },
       };
@@ -145,6 +173,7 @@ const mocks = vi.hoisted(() => {
   }
   const state = {
     instances: [] as FakeMap[],
+    markers: [] as FakeMarker[],
     failNextConstruction: false,
     protocols: {} as Record<string, unknown>,
   };
@@ -231,7 +260,7 @@ function Probe() {
 
 let lastUnmount: (() => void) | null = null;
 let lastRerender: ((ui: React.ReactNode) => void) | null = null;
-async function renderReady() {
+async function renderReady(opts?: { fireLoad?: boolean; docReady?: boolean; tilesSettled?: boolean }) {
   const utils = render(
     <AppProvider>
       <Probe />
@@ -243,10 +272,27 @@ async function renderReady() {
   lastRerender = utils.rerender;
   await waitFor(() => expect(mocks.state.instances.length).toBeGreaterThan(0));
   const map = mocks.state.instances[mocks.state.instances.length - 1] as FakeMapInstance;
-  await act(async () => {
-    map.handlers["load"]?.({} as never);
-  });
+  if (opts?.docReady !== undefined) map.docReady = opts.docReady;
+  if (opts?.tilesSettled !== undefined) map.tilesSettled = opts.tilesSettled;
+  if (opts?.fireLoad !== false) {
+    await act(async () => {
+      map.handlers["load"]?.({} as never);
+    });
+  }
   return map;
+}
+
+type SrcFeature = {
+  properties: Record<string, unknown>;
+  geometry: { type: string; coordinates: unknown };
+};
+
+function srcFeatures(map: FakeMapInstance, sourceId: string): SrcFeature[] {
+  return (map.sources[sourceId] as { features?: SrcFeature[] } | undefined)?.features ?? [];
+}
+
+function liveMarkers() {
+  return mocks.state.markers.filter((m) => !m.removed);
 }
 
 function clickAt(map: FakeMapInstance, lat: number, lng: number) {
@@ -260,6 +306,7 @@ function clickAt(map: FakeMapInstance, lat: number, lng: number) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.state.instances.length = 0;
+  mocks.state.markers.length = 0;
   mocks.state.failNextConstruction = false;
   storeMocks.loadAppData.mockResolvedValue(makeData());
   storeMocks.saveAppData.mockResolvedValue(undefined);
@@ -672,5 +719,320 @@ describe("Geo3D boundaries, DEM packs and tile archives", () => {
         t("ar", "g3TileArchiveUnsupported"),
       ),
     );
+  });
+});
+
+describe("Geo3D rendered-source synchronization", () => {
+  const shapeBase = {
+    description: "",
+    category: "general" as const,
+    color: "#22d3ee",
+    createdAt: 0,
+    updatedAt: 0,
+  };
+
+  function preloadedData(): AppData {
+    return {
+      ...makeData(),
+      geoFolders: [{ id: "gf-hidden", name: "Secret", hidden: true, createdAt: 0 }],
+      bookmarks: [
+        {
+          id: "bm-visible",
+          name: "Visible",
+          lat: 36.8,
+          lng: 10.18,
+          zoom: 12,
+          note: "",
+          createdAt: 0,
+        },
+        {
+          id: "bm-hidden",
+          name: "Hidden",
+          lat: 36.9,
+          lng: 10.28,
+          zoom: 12,
+          note: "",
+          createdAt: 0,
+          hidden: true,
+        },
+        {
+          id: "bm-folder-hidden",
+          name: "In hidden folder",
+          lat: 37.0,
+          lng: 10.38,
+          zoom: 12,
+          note: "",
+          createdAt: 0,
+          folderId: "gf-hidden",
+        },
+      ],
+      routes: [
+        {
+          ...shapeBase,
+          id: "rt-solid",
+          name: "Solid route",
+          style: "solid" as const,
+          points: [
+            [36.8, 10.18],
+            [36.9, 10.28],
+          ] as Array<[number, number]>,
+        },
+        {
+          ...shapeBase,
+          id: "rt-bogus-style",
+          name: "Bogus style route",
+          style: "wavy" as never,
+          points: [
+            [36.7, 10.1],
+            [36.75, 10.15],
+          ] as Array<[number, number]>,
+        },
+        {
+          ...shapeBase,
+          id: "rt-hidden",
+          name: "Hidden route",
+          style: "dashed" as const,
+          hidden: true,
+          points: [
+            [36.6, 10.0],
+            [36.65, 10.05],
+          ] as Array<[number, number]>,
+        },
+      ],
+      polygons: [
+        {
+          ...shapeBase,
+          id: "pg-visible",
+          name: "Visible zone",
+          points: [
+            [36.8, 10.18],
+            [36.8, 10.28],
+            [36.9, 10.28],
+          ] as Array<[number, number]>,
+        },
+      ],
+      circles: [
+        {
+          ...shapeBase,
+          id: "ci-visible",
+          name: "Visible circle",
+          center: [36.8, 10.18] as [number, number],
+          radius: 1000,
+        },
+      ],
+    };
+  }
+
+  it("renders preloaded bookmarks, routes, polygons and circles with [lng, lat] coordinates", async () => {
+    storeMocks.loadAppData.mockResolvedValue(preloadedData());
+    const map = await renderReady();
+
+    await waitFor(() => expect(srcFeatures(map, "lines")).toHaveLength(2));
+    const lines = srcFeatures(map, "lines");
+    expect(lines.map((f) => f.properties["id"])).toEqual(["rt-solid", "rt-bogus-style"]);
+    expect(lines[0]!.geometry.coordinates).toEqual([
+      [10.18, 36.8],
+      [10.28, 36.9],
+    ]);
+    expect(lines[0]!.properties["style"]).toBe("solid");
+    // Unsupported stored style renders as solid; the stored record is untouched.
+    expect(lines[1]!.properties["style"]).toBe("solid");
+    expect(ctx.data.routes.find((r) => r.id === "rt-bogus-style")?.style).toBe("wavy");
+
+    await waitFor(() => expect(srcFeatures(map, "zones")).toHaveLength(2));
+    const zones = srcFeatures(map, "zones");
+    expect(zones.map((f) => f.properties["kind"])).toEqual(["zone", "circle"]);
+    expect(zones[0]!.geometry.coordinates).toEqual([
+      [
+        [10.18, 36.8],
+        [10.28, 36.8],
+        [10.28, 36.9],
+        [10.18, 36.8],
+      ],
+    ]);
+
+    // Only the visible bookmark gets a live DOM marker, at [lng, lat].
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+    expect(liveMarkers()[0]!.lngLat).toEqual([10.18, 36.8]);
+  });
+
+  it("keeps everything off the map when type visibility is disabled", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...preloadedData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        visibility: { ...DEFAULT_GEO_SETTINGS.visibility, markers: false, routes: false, polygons: false },
+      },
+    });
+    const map = await renderReady();
+
+    await waitFor(() => expect(map.sources["lines"]).toBeDefined());
+    expect(srcFeatures(map, "lines")).toHaveLength(0);
+    expect(srcFeatures(map, "zones")).toHaveLength(0);
+    expect(liveMarkers()).toHaveLength(0);
+  });
+
+  it("creating each object type updates the rendered sources/markers without a remount", async () => {
+    const map = await renderReady();
+
+    // Marker
+    fireEvent.click(screen.getByText(t("ar", "g3Marker")));
+    clickAt(map, 36.8, 10.18);
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+    expect(liveMarkers()[0]!.lngLat).toEqual([10.18, 36.8]);
+
+    // Route
+    fireEvent.click(screen.getByText(t("ar", "g3Path")));
+    clickAt(map, 36.8, 10.18);
+    clickAt(map, 36.9, 10.28);
+    await act(async () => {
+      map.handlers["dblclick"]?.({ preventDefault: () => undefined } as never);
+    });
+    await waitFor(() => expect(srcFeatures(map, "lines")).toHaveLength(1));
+    expect(srcFeatures(map, "lines")[0]!.geometry.coordinates).toEqual([
+      [10.18, 36.8],
+      [10.28, 36.9],
+    ]);
+    expect(srcFeatures(map, "lines")[0]!.properties["style"]).toBe("solid");
+
+    // Zone (polygon)
+    fireEvent.click(screen.getByText(t("ar", "g3Zone")));
+    clickAt(map, 36.8, 10.18);
+    clickAt(map, 36.8, 10.28);
+    clickAt(map, 36.9, 10.28);
+    await act(async () => {
+      map.handlers["dblclick"]?.({ preventDefault: () => undefined } as never);
+    });
+    await waitFor(() =>
+      expect(srcFeatures(map, "zones").some((f) => f.properties["kind"] === "zone")).toBe(true),
+    );
+
+    // Circle
+    fireEvent.click(screen.getByText(t("ar", "g3Circle")));
+    clickAt(map, 36.8, 10.18);
+    clickAt(map, 36.81, 10.18);
+    await waitFor(() =>
+      expect(srcFeatures(map, "zones").some((f) => f.properties["kind"] === "circle")).toBe(true),
+    );
+  });
+
+  it("does not sync on 'load' alone when the style document is not ready, then syncs via styledata", async () => {
+    storeMocks.loadAppData.mockResolvedValue(preloadedData());
+    const map = await renderReady({ fireLoad: true, docReady: false });
+
+    // 'load' fired but sources are not registered yet: nothing synced.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(srcFeatures(map, "lines")).toHaveLength(0);
+    expect(liveMarkers()).toHaveLength(0);
+
+    map.docReady = true;
+    await act(async () => {
+      map.handlers["styledata"]?.({} as never);
+    });
+    await waitFor(() => expect(srcFeatures(map, "lines")).toHaveLength(2));
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+  });
+
+  it("syncs via the bounded poll when no readiness event fires", async () => {
+    storeMocks.loadAppData.mockResolvedValue(preloadedData());
+    const map = await renderReady({ fireLoad: false, docReady: false });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(srcFeatures(map, "lines")).toHaveLength(0);
+
+    // Style document/sources become ready with no event; the poll (500ms) confirms it.
+    map.docReady = true;
+    await waitFor(() => expect(srcFeatures(map, "lines")).toHaveLength(2), { timeout: 4000 });
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+  });
+
+  it("removes readiness listeners and cleans up when the map is removed", async () => {
+    const map = await renderReady();
+    expect(map.handlers["load"]).toBeTypeOf("function");
+    expect(map.handlers["styledata"]).toBeTypeOf("function");
+    expect(map.handlers["idle"]).toBeTypeOf("function");
+
+    act(() => {
+      lastUnmount?.();
+    });
+
+    const offEvents = map.offCalls.map(([ev]) => ev);
+    expect(offEvents).toEqual(expect.arrayContaining(["load", "styledata", "idle"]));
+    expect(map.handlers["load"]).toBeUndefined();
+    expect(map.handlers["styledata"]).toBeUndefined();
+    expect(map.handlers["idle"]).toBeUndefined();
+    expect(map.removed).toBe(true);
+  });
+
+  it("syncs when the style document/sources are ready even though raster/DEM tiles never settle", async () => {
+    storeMocks.loadAppData.mockResolvedValue(preloadedData());
+    // Tiles remain unsettled forever: isStyleLoaded()/loaded() stay false.
+    const map = await renderReady({ fireLoad: true, docReady: true, tilesSettled: false });
+    expect(map.isStyleLoaded()).toBe(false);
+    expect(map.loaded()).toBe(false);
+
+    await waitFor(() => expect(srcFeatures(map, "lines")).toHaveLength(2));
+    expect(srcFeatures(map, "zones")).toHaveLength(2);
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+    expect(liveMarkers()[0]!.lngLat).toEqual([10.18, 36.8]);
+  });
+
+  it("latches readiness: repeated styledata/idle events do not recreate markers or re-sync sources", async () => {
+    storeMocks.loadAppData.mockResolvedValue(preloadedData());
+    const map = await renderReady();
+    await waitFor(() => expect(srcFeatures(map, "lines")).toHaveLength(2));
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+
+    const markerBefore = liveMarkers()[0]!;
+    const linesDataBefore = map.sources["lines"];
+    const zonesDataBefore = map.sources["zones"];
+    const linesCallsBefore = map.setDataCounts["lines"] ?? 0;
+    const zonesCallsBefore = map.setDataCounts["zones"] ?? 0;
+    const markerTotalBefore = mocks.state.markers.length;
+
+    // Simulate tile-loading churn: tiles unsettle, then repeated readiness events.
+    map.tilesSettled = false;
+    await act(async () => {
+      map.handlers["styledata"]?.({} as never);
+      map.handlers["idle"]?.({} as never);
+    });
+    map.tilesSettled = true;
+    await act(async () => {
+      map.handlers["styledata"]?.({} as never);
+      map.handlers["idle"]?.({} as never);
+      map.handlers["load"]?.({} as never);
+      map.handlers["styledata"]?.({} as never);
+      map.handlers["idle"]?.({} as never);
+    });
+
+    // Same marker instance (not removed/recreated), same source payloads,
+    // and no additional setData calls.
+    expect(liveMarkers()).toHaveLength(1);
+    expect(liveMarkers()[0]).toBe(markerBefore);
+    expect(markerBefore.removed).toBe(false);
+    expect(mocks.state.markers.length).toBe(markerTotalBefore);
+    expect(map.sources["lines"]).toBe(linesDataBefore);
+    expect(map.sources["zones"]).toBe(zonesDataBefore);
+    expect(map.setDataCounts["lines"] ?? 0).toBe(linesCallsBefore);
+    expect(map.setDataCounts["zones"] ?? 0).toBe(zonesCallsBefore);
+  });
+
+  it("clears the readiness poll on unmount while it is still pending", async () => {
+    const map = await renderReady({ fireLoad: false, docReady: false });
+    const clearSpy = vi.spyOn(window, "clearInterval");
+
+    act(() => {
+      lastUnmount?.();
+    });
+
+    expect(clearSpy).toHaveBeenCalled();
+    expect(map.handlers["load"]).toBeUndefined();
+    expect(map.handlers["styledata"]).toBeUndefined();
+    expect(map.handlers["idle"]).toBeUndefined();
+    clearSpy.mockRestore();
   });
 });

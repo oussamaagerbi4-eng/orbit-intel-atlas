@@ -1,4 +1,11 @@
-import type { GeoCircle, GeoFolder, GeoPolygon, GeoRoute, MapBookmark } from "@/lib/dataStore";
+import type {
+  GeoCircle,
+  GeoFolder,
+  GeoPolygon,
+  GeoRoute,
+  MapBookmark,
+  RouteLineStyle,
+} from "@/lib/dataStore";
 
 const EARTH_R = 6371008.8;
 const RAD = Math.PI / 180;
@@ -60,6 +67,19 @@ export function isVisible(item: Hideable, folders: GeoFolder[]): boolean {
   return f ? !f.hidden : true;
 }
 
+const VALID_ROUTE_STYLES: readonly RouteLineStyle[] = ["solid", "dashed", "dotted"];
+
+/**
+ * Rendering-only normalization: Geo3D layers filter on exact style values,
+ * so a missing/unsupported style (legacy or hand-edited records) renders as
+ * "solid" instead of disappearing. Stored routes are never mutated.
+ */
+export function normalizeRouteStyle(style: unknown): RouteLineStyle {
+  return VALID_ROUTE_STYLES.includes(style as RouteLineStyle)
+    ? (style as RouteLineStyle)
+    : "solid";
+}
+
 export function buildGeoJson(params: {
   markers: MapBookmark[];
   routes: GeoRoute[];
@@ -79,7 +99,7 @@ export function buildGeoJson(params: {
         id: r.id,
         kind: "route",
         color: r.color,
-        style: r.style,
+        style: normalizeRouteStyle(r.style),
         selected: sel("route", r.id),
       },
       geometry: { type: "LineString" as const, coordinates: r.points.map(([la, ln]) => [ln, la]) },

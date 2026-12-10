@@ -21,6 +21,32 @@ import {
 
 export const OFFLINE_PROTOCOL = 'tiu-tile';
 
+/** Upper bound for one remote tile fetch; a stalled request must error out
+ * instead of hanging MapLibre's tile loading (and its "load" readiness). */
+export const OFFLINE_TILE_FETCH_TIMEOUT_MS = 12_000;
+
+async function fetchTileBlob(
+  fetchFn: typeof fetch,
+  remoteUrl: string,
+  timeoutMs: number,
+): Promise<Blob> {
+  let controller: AbortController | null = null;
+  try {
+    controller = new AbortController();
+  } catch {
+    controller = null; // Very old runtime: fall back to an unbounded fetch.
+  }
+  const timer =
+    controller && timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = controller ? await fetchFn(remoteUrl, { signal: controller.signal }) : await fetchFn(remoteUrl);
+    if (!res.ok) throw new Error(`tile fetch failed: ${res.status}`);
+    return await res.blob();
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 const REMOTE_TEMPLATES: Record<OfflineTileLayer, string> = {
   standard: OFFLINE_STANDARD_TILE_URL,
   aerial: '',
@@ -66,6 +92,7 @@ function parseTileUrl(url: string): { layer: OfflineTileLayer; z: number; x: num
 export async function handleOfflineTileRequest(
   url: string,
   fetchFn: typeof fetch = fetch,
+  timeoutMs: number = OFFLINE_TILE_FETCH_TIMEOUT_MS,
 ): Promise<Response> {
   const tile = parseTileUrl(url);
   if (!tile) return new Response(null, { status: 404 });
@@ -83,9 +110,7 @@ export async function handleOfflineTileRequest(
       .replace('{z}', String(z))
       .replace('{x}', String(x))
       .replace('{y}', String(y));
-    const res = await fetchFn(remote);
-    if (!res.ok) throw new Error(`tile fetch failed: ${res.status}`);
-    const blob = await res.blob();
+    const blob = await fetchTileBlob(fetchFn, remote, timeoutMs);
     // Best-effort runtime caching: failures must never break map display.
     await cacheTileBlob(layer, z, x, y, blob).catch(() => undefined);
     return new Response(blob, {

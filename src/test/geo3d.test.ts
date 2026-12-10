@@ -6,7 +6,14 @@ import {
   samplePolyline,
   type ProfileSample,
 } from "@/lib/elevation";
-import { buildGeoJson, circleArea, circleRing, destinationPoint, isVisible } from "@/lib/geo3d";
+import {
+  buildGeoJson,
+  circleArea,
+  circleRing,
+  destinationPoint,
+  isVisible,
+  normalizeRouteStyle,
+} from "@/lib/geo3d";
 import { haversineDistance } from "@/lib/geo";
 import { parseGeoJson, validateTileArchive } from "@/lib/geoImport";
 
@@ -132,6 +139,41 @@ describe("geo3d helpers", () => {
     expect(gj.lines.features[0]!.properties.selected).toBe(1);
     expect(gj.zones.features).toHaveLength(2);
     expect(gj.lines.features[0]!.geometry.coordinates[0]).toEqual([1, 1]); // [lng, lat]
+  });
+
+  it("normalizes missing or unsupported route styles to solid for rendering only", () => {
+    expect(normalizeRouteStyle("solid")).toBe("solid");
+    expect(normalizeRouteStyle("dashed")).toBe("dashed");
+    expect(normalizeRouteStyle("dotted")).toBe("dotted");
+    expect(normalizeRouteStyle(undefined)).toBe("solid");
+    expect(normalizeRouteStyle("wavy")).toBe("solid");
+    expect(normalizeRouteStyle(null)).toBe("solid");
+
+    const bogusRoute = {
+      id: "r-bogus",
+      name: "r-bogus",
+      description: "",
+      category: "general" as const,
+      color: "#fff",
+      style: "wavy" as never,
+      points: [
+        [1, 1],
+        [2, 2],
+      ] as Array<[number, number]>,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const gj = buildGeoJson({
+      markers: [],
+      routes: [bogusRoute],
+      polygons: [],
+      circles: [],
+      folders: [],
+      selected: null,
+    });
+    expect(gj.lines.features[0]!.properties.style).toBe("solid");
+    // Stored record untouched (normalization is rendering-only).
+    expect(bogusRoute.style).toBe("wavy");
   });
 });
 

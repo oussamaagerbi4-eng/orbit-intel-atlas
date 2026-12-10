@@ -74,6 +74,26 @@ describe("offline tile protocol", () => {
     expect(dem.status).toBe(404);
   });
 
+  it("aborts a hanging tile fetch after the timeout instead of hanging forever", async () => {
+    const hanging = vi.fn(
+      (_url: string, init?: { signal?: AbortSignal }) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    ) as unknown as typeof fetch;
+
+    const std = await handleOfflineTileRequest("tiu-tile://standard/6/40/27", hanging, 20);
+    expect(std.status).toBe(200); // transparent raster fallback, not a hang
+    expect(hanging).toHaveBeenCalledTimes(1);
+    const init = (hanging as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]?.[1] as
+      | { signal?: unknown }
+      | undefined;
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+
+    const dem = await handleOfflineTileRequest("tiu-tile://dem/11/1001/901", hanging, 20);
+    expect(dem.status).toBe(404); // DEM error fallback, not a hang
+  });
+
   it("rejects malformed tile urls", async () => {
     const fetchFn = okFetch(new Blob(["x"]));
     expect((await handleOfflineTileRequest("tiu-tile://aerial/6/32/24", fetchFn)).status).toBe(404);

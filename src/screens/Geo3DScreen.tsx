@@ -373,7 +373,9 @@ export function Geo3DPage() {
   const packAbortRef = useRef<AbortController | null>(null);
   const profileBoxRef = useRef<HTMLDivElement>(null);
 
-  const [mapReady, setMapReady] = useState(false);
+  // Readiness epoch: 0 = not ready; incremented once when readiness is first
+  // confirmed for a map (latched — see confirmReady in the creation effect).
+  const [mapReady, setMapReady] = useState(0);
   const [tool, setTool] = useState<Tool>("none");
   const [draft, setDraft] = useState<LatLng[]>([]);
   const [circleCenter, setCircleCenter] = useState<LatLng | null>(null);
@@ -494,6 +496,8 @@ export function Geo3DPage() {
     }
     let map: maplibregl.Map | null = null;
     let raf = 0;
+    let readyPoll: number | null = null;
+    let readyHandler: (() => void) | null = null;
     try {
       registerOfflineTileProtocol((name, fn) => {
         const mp = maplibregl as unknown as {
@@ -534,7 +538,57 @@ export function Geo3DPage() {
         "top-right",
       );
       map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
-      map.on("load", () => setMapReady(true));
+      // Readiness: "load" alone is not a safe sync gate — it only fires once
+      // every tile settles, so one stalled tile would hide all saved objects
+      // while the base map already renders. Sync instead once the style
+      // document is loaded and our GeoJSON sources are registered
+      // (getSource), which does NOT wait for raster/DEM tile settlement.
+      // isStyleLoaded()/loaded() remain only as guarded fallbacks when
+      // source inspection is unavailable. Readiness latches for this map's
+      // lifetime: transient tile-loading states must never reset it (the app
+      // never reloads the style), so repeated styledata/idle events cannot
+      // re-trigger synchronization or marker recreation.
+      let readyLatched = false;
+      const confirmReady = () => {
+        if (readyLatched) return;
+        if (mapRef.current !== map) return; // Map was removed/replaced.
+        let loadedNow: boolean;
+        try {
+          if (typeof map!.getSource === "function") {
+            loadedNow = Boolean(map!.getSource("lines")) && Boolean(map!.getSource("zones"));
+          } else if (typeof map!.isStyleLoaded === "function") {
+            loadedNow = Boolean(map!.isStyleLoaded());
+          } else if (typeof map!.loaded === "function") {
+            loadedNow = Boolean(map!.loaded());
+          } else {
+            loadedNow = true;
+          }
+        } catch {
+          return;
+        }
+        if (!loadedNow) return;
+        readyLatched = true;
+        if (readyPoll !== null) {
+          window.clearInterval(readyPoll);
+          readyPoll = null;
+        }
+        setMapReady((epoch) => epoch + 1);
+      };
+      readyHandler = confirmReady;
+      map.on("load", confirmReady);
+      map.on("styledata", confirmReady);
+      map.on("idle", confirmReady);
+      // Bounded backstop for a missed load/styledata edge (max ~60s). It never
+      // marks ready on elapsed time alone — confirmReady verifies sources.
+      let pollAttempts = 0;
+      readyPoll = window.setInterval(() => {
+        pollAttempts += 1;
+        confirmReady();
+        if (pollAttempts >= 120 && readyPoll !== null) {
+          window.clearInterval(readyPoll);
+          readyPoll = null;
+        }
+      }, 500);
 
       map.on("mousemove", (e) => {
         cancelAnimationFrame(raf);
@@ -577,6 +631,10 @@ export function Geo3DPage() {
     } catch {
       // WebGL unavailable or map construction failed: show the fallback
       // panel with retry instead of crashing/blanking the whole screen.
+      if (readyPoll !== null) {
+        window.clearInterval(readyPoll);
+        readyPoll = null;
+      }
       try {
         map?.remove();
       } catch {
@@ -591,6 +649,19 @@ export function Geo3DPage() {
     const markerStore = markersRef.current;
     return () => {
       cancelAnimationFrame(raf);
+      if (readyPoll !== null) {
+        window.clearInterval(readyPoll);
+        readyPoll = null;
+      }
+      if (readyHandler) {
+        try {
+          created.off("load", readyHandler);
+          created.off("styledata", readyHandler);
+          created.off("idle", readyHandler);
+        } catch {
+          /* map already gone */
+        }
+      }
       markerStore.forEach((m) => m.remove());
       markerStore.clear();
       handlesRef.current.forEach((m) => m.remove());
@@ -601,7 +672,7 @@ export function Geo3DPage() {
       searchMarkerRef.current = null;
       created.remove();
       if (mapRef.current === created) mapRef.current = null;
-      setMapReady(false);
+      setMapReady(0);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapRetry, ready]);
