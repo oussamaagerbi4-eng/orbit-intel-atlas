@@ -131,3 +131,33 @@ export function registerOfflineTileProtocol(
   registered = true;
   addProtocol(OFFLINE_PROTOCOL, ({ url }) => handleOfflineTileRequest(url));
 }
+
+let rtlPluginRequested = false;
+
+/**
+ * Registers MapLibre's RTL text plugin (Arabic/Hebrew shaping and bidi) at
+ * most once per page session. MapLibre's plugin registry is a global
+ * singleton that throws on repeat registration, so this guard makes calls
+ * safe across Geo3D remounts, map recreation, and StrictMode double
+ * effects; an already-loaded plugin (non-"unavailable" status) is also
+ * left untouched. Any failure is swallowed: labels fall back to unshaped
+ * rendering and the map still initializes.
+ */
+export function ensureRTLTextPlugin(
+  setRTLTextPlugin: (url: string, lazy: boolean) => Promise<void> | void,
+  pluginUrl: string,
+  getStatus?: () => string,
+): void {
+  if (rtlPluginRequested) return;
+  try {
+    if (getStatus && getStatus() !== 'unavailable') return;
+  } catch {
+    return;
+  }
+  rtlPluginRequested = true;
+  try {
+    void Promise.resolve(setRTLTextPlugin(pluginUrl, true)).catch(() => undefined);
+  } catch {
+    /* Map must still initialize without RTL shaping. */
+  }
+}

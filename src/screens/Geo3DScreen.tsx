@@ -59,7 +59,13 @@ import {
   type FeatureRef,
 } from "@/lib/geo3d";
 import { elevationProfile, type ProfileSample } from "@/lib/elevation";
-import { offlineTileTemplate, registerOfflineTileProtocol } from "@/lib/offlineProtocol";
+import { ensureRTLTextPlugin, offlineTileTemplate, registerOfflineTileProtocol } from "@/lib/offlineProtocol";
+// Local bundled RTL text plugin (no CDN): Vite emits this as a separate
+// asset that the PWA precaches, so Arabic shaping also works offline.
+// The relative path is required: the package's "exports" map only exposes
+// its main entry, so the prebuilt dist bundle cannot be imported as a
+// package subpath.
+import rtlTextPluginUrl from "../../node_modules/@mapbox/mapbox-gl-rtl-text/dist/mapbox-gl-rtl-text.js?url";
 import { exportGeoToKml, importKmlOrKmzFile } from "@/lib/kml";
 import { loadAdminBoundaries } from "@/lib/adminBoundaries";
 import { parseGeoJson, validateTileArchive } from "@/lib/geoImport";
@@ -123,6 +129,13 @@ const BASES: MapBaseLayer[] = ["aerial", "standard", "terrain"];
 const emptyFc = { type: "FeatureCollection" as const, features: [] as never[] };
 
 function buildStyle(): maplibregl.StyleSpecification {
+  // TUNISIA_BORDER_POLYGON is already closed (last point repeats the first);
+  // only append the first point when it is not.
+  const borderLast = TUNISIA_BORDER_POLYGON[TUNISIA_BORDER_POLYGON.length - 1]!;
+  const borderRing =
+    borderLast[0] === TUNISIA_BORDER_POLYGON[0]![0] && borderLast[1] === TUNISIA_BORDER_POLYGON[0]![1]
+      ? TUNISIA_BORDER_POLYGON
+      : [...TUNISIA_BORDER_POLYGON, TUNISIA_BORDER_POLYGON[0]!];
   return {
     version: 8,
     glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
@@ -172,7 +185,7 @@ function buildStyle(): maplibregl.StyleSpecification {
           properties: {},
           geometry: {
             type: "LineString",
-            coordinates: [...TUNISIA_BORDER_POLYGON, TUNISIA_BORDER_POLYGON[0]!].map(([la, ln]) => [
+            coordinates: borderRing.map(([la, ln]) => [
               ln,
               la,
             ]),
@@ -505,6 +518,14 @@ export function Geo3DPage() {
         };
         mp.addProtocol?.(name, fn);
       });
+      // Arabic/Hebrew shaping for vector symbol labels. Registered once per
+      // session (guarded) and before the map exists; failures are swallowed
+      // inside ensureRTLTextPlugin so map creation is never blocked.
+      ensureRTLTextPlugin(
+        (url, lazy) => maplibregl.setRTLTextPlugin(url, lazy),
+        rtlTextPluginUrl,
+        () => maplibregl.getRTLTextPluginStatus(),
+      );
       const cam = initialCameraRef.current;
       map = new maplibregl.Map({
         container: containerRef.current,

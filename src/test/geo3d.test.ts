@@ -16,6 +16,8 @@ import {
 } from "@/lib/geo3d";
 import { haversineDistance } from "@/lib/geo";
 import { parseGeoJson, validateTileArchive } from "@/lib/geoImport";
+import { TUNISIA_BORDER_POLYGON } from "@/lib/tunisiaData";
+import { readFileSync } from "node:fs";
 
 describe("elevation helpers", () => {
   it("decodes Terrarium pixels to meters", () => {
@@ -174,6 +176,72 @@ describe("geo3d helpers", () => {
     expect(gj.lines.features[0]!.properties.style).toBe("solid");
     // Stored record untouched (normalization is rendering-only).
     expect(bogusRoute.style).toBe("wavy");
+  });
+});
+
+describe("Tunisia border overlay fidelity", () => {
+  it("stays close to the detailed national boundary shipped in the governorates GeoJSON", () => {
+    const ring = TUNISIA_BORDER_POLYGON.slice(0, -1); // drop closing duplicate
+    const geojson = JSON.parse(
+      readFileSync("public/geo/tunisia-governorates.geojson", "utf8"),
+    ) as {
+      features: Array<{
+        geometry: { coordinates: number[][][][] };
+      }>;
+    };
+    // National-boundary edges = edges belonging to exactly one governorate.
+    const counts = new Map<string, number>();
+    const edgeKey = (a: number[], b: number[]) =>
+      [a.map((v) => v.toFixed(5)).join(","), b.map((v) => v.toFixed(5)).join(",")]
+        .sort()
+        .join("|");
+    for (const f of geojson.features)
+      for (const poly of f.geometry.coordinates)
+        for (const r of poly)
+          for (let i = 0; i < r.length - 1; i++) {
+            const k = edgeKey(r[i]!, r[i + 1]!);
+            counts.set(k, (counts.get(k) ?? 0) + 1);
+          }
+    const national: Array<[[number, number], [number, number]]> = [];
+    for (const f of geojson.features)
+      for (const poly of f.geometry.coordinates)
+        for (const r of poly)
+          for (let i = 0; i < r.length - 1; i++)
+            if (counts.get(edgeKey(r[i]!, r[i + 1]!)) === 1)
+              national.push([
+                [r[i]![1]!, r[i]![0]!],
+                [r[i + 1]![1]!, r[i + 1]![0]!],
+              ]);
+    expect(national.length).toBeGreaterThan(1000);
+
+    const toXY = (p: [number, number], lat0: number): [number, number] => [
+      (p[1] * Math.PI) / 180 * 6371 * Math.cos((lat0 * Math.PI) / 180),
+      (p[0] * Math.PI) / 180 * 6371,
+    ];
+    const distToSegKm = (p: [number, number], a: [number, number], b: [number, number]) => {
+      const [px, py] = toXY(p, p[0]);
+      const [ax, ay] = toXY(a, p[0]);
+      const [bx, by] = toXY(b, p[0]);
+      const dx = bx - ax;
+      const dy = by - ay;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2));
+      return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    };
+    let maxDev = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]!;
+      const b = ring[(i + 1) % ring.length]!;
+      for (const t of [0.25, 0.5, 0.75]) {
+        const mid: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let best = Infinity;
+        for (const [na, nb] of national) best = Math.min(best, distToSegKm(mid, na, nb));
+        maxDev = Math.max(maxDev, best);
+      }
+    }
+    // Simplified overlay must track the shipped detailed boundary closely
+    // (measured ~9.8 km worst-case after the 2026 fidelity pass; was ~29.5 km).
+    expect(maxDev).toBeLessThan(12);
   });
 });
 

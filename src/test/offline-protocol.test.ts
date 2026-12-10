@@ -111,6 +111,54 @@ describe("offline tile protocol", () => {
   });
 });
 
+describe("ensureRTLTextPlugin", () => {
+  async function freshEnsure() {
+    // Fresh module instance so the one-time guard starts unset per case.
+    vi.resetModules();
+    const mod = await import("@/lib/offlineProtocol");
+    return mod.ensureRTLTextPlugin;
+  }
+
+  it("calls the setter once with the plugin URL and lazy=true; repeats are no-ops", async () => {
+    const ensure = await freshEnsure();
+    const setter = vi.fn(async () => undefined);
+    ensure(setter, "local-plugin.js");
+    ensure(setter, "local-plugin.js");
+    ensure(setter, "local-plugin.js", () => "unavailable");
+    expect(setter).toHaveBeenCalledTimes(1);
+    expect(setter).toHaveBeenCalledWith("local-plugin.js", true);
+  });
+
+  it("skips when a plugin is already registered, without consuming the one-time guard", async () => {
+    const ensure = await freshEnsure();
+    const setter = vi.fn(async () => undefined);
+    ensure(setter, "local-plugin.js", () => "loaded");
+    expect(setter).not.toHaveBeenCalled();
+    ensure(setter, "local-plugin.js", () => "unavailable");
+    expect(setter).toHaveBeenCalledTimes(1);
+  });
+
+  it("swallows async rejection from the setter", async () => {
+    const ensure = await freshEnsure();
+    const setter = vi.fn(async () => {
+      throw new Error("plugin load failed");
+    });
+    expect(() => ensure(setter, "local-plugin.js")).not.toThrow();
+    // Let the rejected promise settle; an unhandled rejection would fail the run.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(setter).toHaveBeenCalledTimes(1);
+  });
+
+  it("swallows a synchronous throw from the setter", async () => {
+    const ensure = await freshEnsure();
+    const setter = vi.fn(() => {
+      throw new Error("sync failure");
+    });
+    expect(() => ensure(setter, "local-plugin.js")).not.toThrow();
+    expect(setter).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("admin boundary loader", () => {
   const fc = {
     type: "FeatureCollection",

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider, useApp } from "@/context/AppContext";
 import { DEFAULT_GEO_SETTINGS, type AppData } from "@/lib/dataStore";
 import { t } from "@/lib/i18n";
-import { searchTunisiaPlaces } from "@/lib/tunisiaData";
+import { TUNISIA_BORDER_POLYGON, searchTunisiaPlaces } from "@/lib/tunisiaData";
 import { Geo3DPage } from "@/screens/Geo3DScreen";
 
 interface FakeMapInstance {
@@ -189,6 +189,12 @@ const mocks = vi.hoisted(() => {
       LngLatBounds: FakeBounds,
       addProtocol(name: string, fn: unknown) {
         state.protocols[name] = fn;
+      },
+      setRTLTextPlugin() {
+        return Promise.resolve();
+      },
+      getRTLTextPluginStatus() {
+        return "deferred";
       },
     },
   };
@@ -948,6 +954,27 @@ describe("Geo3D rendered-source synchronization", () => {
     map.docReady = true;
     await waitFor(() => expect(srcFeatures(map, "lines")).toHaveLength(2), { timeout: 4000 });
     await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+  });
+
+  it("builds the Tunisia border source without duplicating the closing point", async () => {
+    const map = await renderReady();
+    const style = (
+      map as unknown as {
+        opts: {
+          style?: {
+            sources?: Record<
+              string,
+              { data?: { geometry?: { coordinates?: Array<[number, number]> } } }
+            >;
+          };
+        };
+      }
+    ).opts.style;
+    const coords = style?.sources?.["tunisia"]?.data?.geometry?.coordinates;
+    expect(coords).toBeDefined();
+    // Source data is already closed (last == first); no extra appended point.
+    expect(coords).toHaveLength(TUNISIA_BORDER_POLYGON.length);
+    expect(coords![0]).toEqual([TUNISIA_BORDER_POLYGON[0]![1], TUNISIA_BORDER_POLYGON[0]![0]]);
   });
 
   it("removes readiness listeners and cleans up when the map is removed", async () => {
