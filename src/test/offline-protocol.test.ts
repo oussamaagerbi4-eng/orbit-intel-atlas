@@ -6,6 +6,7 @@ import {
   handleOfflineTileRequest,
   offlineTileTemplate,
   offlineTileUrl,
+  onDemLoadStatus,
   registerOfflineTileProtocol,
 } from "@/lib/offlineProtocol";
 import { cacheTileBlob, getCachedTileBlob } from "@/lib/offlineTiles";
@@ -108,6 +109,40 @@ describe("offline tile protocol", () => {
     registerOfflineTileProtocol(addProtocol);
     expect(addProtocol).toHaveBeenCalledTimes(1);
     expect(addProtocol.mock.calls[0]?.[0]).toBe("tiu-tile");
+  });
+});
+
+describe("DEM load status reporting", () => {
+  it("reports failure for failed DEM fetches and success for served DEM tiles, ignoring raster layers", async () => {
+    const calls: boolean[] = [];
+    onDemLoadStatus((ok) => calls.push(ok));
+    try {
+      const offline = vi.fn(async () => {
+        throw new Error("network down");
+      }) as unknown as typeof fetch;
+      const miss = await handleOfflineTileRequest("tiu-tile://dem/11/1004/903", offline);
+      expect(miss.status).toBe(404);
+      expect(calls).toEqual([false]);
+
+      // Non-DEM failures must not be reported as DEM outcomes.
+      const stdMiss = await handleOfflineTileRequest("tiu-tile://standard/6/41/27", offline);
+      expect(stdMiss.status).toBe(200);
+      expect(calls).toEqual([false]);
+
+      const ok = await handleOfflineTileRequest(
+        "tiu-tile://dem/11/1003/902",
+        okFetch(new Blob([tileBytes], { type: "image/png" })),
+      );
+      expect(ok.status).toBe(200);
+      expect(calls).toEqual([false, true]);
+
+      // Cache hit also reports success.
+      const hit = await handleOfflineTileRequest("tiu-tile://dem/11/1003/902", offline);
+      expect(hit.status).toBe(200);
+      expect(calls).toEqual([false, true, true]);
+    } finally {
+      onDemLoadStatus(null);
+    }
   });
 });
 

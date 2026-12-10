@@ -28,6 +28,7 @@ interface FakeMapInstance {
   offCalls: Array<[string, unknown]>;
   isStyleLoaded(): boolean;
   loaded(): boolean;
+  getCanvasContainer(): HTMLDivElement;
   opts: {
     center?: [number, number];
     zoom?: number;
@@ -150,6 +151,14 @@ const mocks = vi.hoisted(() => {
     queryImpl: ((layers: string[]) => unknown[]) | null = null;
     queryRenderedFeatures(_point: unknown, opts?: { layers?: string[] }) {
       return this.queryImpl ? this.queryImpl(opts?.layers ?? []) : [];
+    }
+    canvasEl: HTMLDivElement = (() => {
+      const d = document.createElement("div");
+      d.appendChild(document.createElement("canvas"));
+      return d;
+    })();
+    getCanvasContainer() {
+      return this.canvasEl;
     }
     getSource(id: string) {
       if (!this.docReady) return undefined;
@@ -1342,11 +1351,11 @@ describe("Geo3D initial camera, tilt zoom and DEM offline hint", () => {
       ...makeData(),
       geoSettings: {
         ...DEFAULT_GEO_SETTINGS,
-        camera: { center: [10.5, 36.8], zoom: 5, pitch: 0, bearing: 15 },
+        camera: { center: [10.5, 36.8], zoom: 6, pitch: 0, bearing: 15 },
       },
     });
     const map = await renderReady();
-    expect(map.opts.zoom).toBe(5);
+    expect(map.opts.zoom).toBe(6);
     expect(map.opts.pitch).toBe(0);
     expect(map.opts.center).toEqual([10.5, 36.8]);
   });
@@ -1414,5 +1423,154 @@ describe("Geo3D initial camera, tilt zoom and DEM offline hint", () => {
     } finally {
       setOnLine(true);
     }
+  });
+});
+
+describe("Geo3D Phase B: legacy camera migration and DEM diagnostics", () => {
+  const camBase = { center: [9.56, 33.89] as [number, number] };
+
+  it("migrates a legacy flat camera (pitch 0, zoom 4.6) once and persists it", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        camera: { ...camBase, zoom: 4.6, pitch: 0, bearing: 0 },
+      },
+    });
+    const map = await renderReady();
+    expect(map.opts.pitch).toBe(50);
+    expect(map.opts.zoom).toBe(8.5);
+    await waitFor(() =>
+      expect(ctx.data.geoSettings.camera).toMatchObject({ zoom: 8.5, pitch: 50 }),
+    );
+    expect(ctx.data.geoSettings.camera?.center).toEqual([9.56, 33.89]);
+
+    // Remount: migrated camera is restored as-is, no second migration.
+    act(() => lastUnmount?.());
+    storeMocks.loadAppData.mockResolvedValue(ctx.data);
+    const map2 = await renderReady();
+    expect(map2.opts.pitch).toBe(50);
+    expect(map2.opts.zoom).toBe(8.5);
+    expect(ctx.data.geoSettings.camera).toMatchObject({ zoom: 8.5, pitch: 50 });
+  });
+
+  it("leaves a custom tilted camera (pitch 65, zoom 12) untouched", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        camera: { ...camBase, zoom: 12, pitch: 65, bearing: 30 },
+      },
+    });
+    const map = await renderReady();
+    expect(map.opts.pitch).toBe(65);
+    expect(map.opts.zoom).toBe(12);
+    expect(map.opts.bearing).toBe(30);
+  });
+
+  it("leaves a flat but zoomed-in saved camera (pitch 0, zoom 12) untouched", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      geoSettings: {
+        ...DEFAULT_GEO_SETTINGS,
+        camera: { ...camBase, zoom: 12, pitch: 0, bearing: 0 },
+      },
+    });
+    const map = await renderReady();
+    expect(map.opts.pitch).toBe(0);
+    expect(map.opts.zoom).toBe(12);
+  });
+
+  const demError = (map: FakeMapInstance) =>
+    act(() => {
+      map.handlers["error"]?.({ sourceId: "dem", error: new Error("dem tile failed") } as never);
+    });
+  const demOk = (map: FakeMapInstance) =>
+    act(() => {
+      map.handlers["data"]?.({
+        sourceId: "dem",
+        dataType: "source",
+        sourceDataType: "content",
+      } as never);
+    });
+
+  it("shows the DEM failure hint only after repeated DEM errors, and clears it on DEM success", async () => {
+    const map = await renderReady();
+    const otherError = () =>
+      act(() => {
+        map.handlers["error"]?.({ sourceId: "lines", error: new Error("lines failed") } as never);
+      });
+
+    // Other-layer errors are never classified as DEM failures.
+    otherError();
+    otherError();
+    otherError();
+    expect(screen.queryByTestId("geo3d-dem-error-hint")).toBeNull();
+
+    // Two DEM failures: below threshold, still no hint.
+    demError(map);
+    demError(map);
+    expect(screen.queryByTestId("geo3d-dem-error-hint")).toBeNull();
+
+    // Third consecutive DEM failure surfaces the hint.
+    demError(map);
+    expect(await screen.findByTestId("geo3d-dem-error-hint")).toBeTruthy();
+
+    // One success only decays the streak (3→2): the hint clears, but a
+    // single further failure brings it straight back — successes from other
+    // (e.g. cached) tiles must not mask tiles that are still failing.
+    demOk(map);
+    await waitFor(() => expect(screen.queryByTestId("geo3d-dem-error-hint")).toBeNull());
+    demError(map);
+    expect(await screen.findByTestId("geo3d-dem-error-hint")).toBeTruthy();
+
+    // Sustained DEM success drains the streak fully; a transient pair of
+    // failures afterwards stays below the threshold (no false alert).
+    demOk(map);
+    demOk(map);
+    demOk(map);
+    demOk(map);
+    await waitFor(() => expect(screen.queryByTestId("geo3d-dem-error-hint")).toBeNull());
+    demError(map);
+    demError(map);
+    expect(screen.queryByTestId("geo3d-dem-error-hint")).toBeNull();
+  });
+
+  it("does not duplicate DEM listeners after map recreation", async () => {
+    const first = await renderReady();
+    act(() => lastUnmount?.());
+    storeMocks.loadAppData.mockResolvedValue(makeData());
+
+    const second = await renderReady();
+    // Old map's handlers were removed in cleanup.
+    expect(first.handlers["error"]).toBeUndefined();
+    expect(first.handlers["data"]).toBeUndefined();
+
+    demError(second);
+    demError(second);
+    expect(screen.queryByTestId("geo3d-dem-error-hint")).toBeNull();
+    demError(second);
+    expect(await screen.findByTestId("geo3d-dem-error-hint")).toBeTruthy();
+  });
+
+  it("surfaces WebGL context loss and removes its listener on unmount", async () => {
+    const map = await renderReady();
+    const canvas = map.getCanvasContainer().querySelector("canvas")!;
+    const removeSpy = vi.spyOn(canvas, "removeEventListener");
+
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    });
+    expect(await screen.findByTestId("geo3d-webgl-lost-hint")).toBeTruthy();
+
+    act(() => {
+      lastUnmount?.();
+    });
+    expect(removeSpy).toHaveBeenCalledWith("webglcontextlost", expect.any(Function));
+    removeSpy.mockRestore();
+    // Dispatching after unmount is harmless (listener removed).
+    act(() => {
+      canvas.dispatchEvent(new Event("webglcontextlost", { cancelable: true }));
+    });
   });
 });

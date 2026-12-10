@@ -100,6 +100,7 @@ export async function handleOfflineTileRequest(
 
   const cached = await getCachedTileBlob(layer, z, x, y).catch(() => null);
   if (cached) {
+    if (layer === 'dem') notifyDemLoad(true);
     return new Response(cached, {
       headers: { 'Content-Type': cached.type || 'image/png' },
     });
@@ -113,12 +114,36 @@ export async function handleOfflineTileRequest(
     const blob = await fetchTileBlob(fetchFn, remote, timeoutMs);
     // Best-effort runtime caching: failures must never break map display.
     await cacheTileBlob(layer, z, x, y, blob).catch(() => undefined);
+    if (layer === 'dem') notifyDemLoad(true);
     return new Response(blob, {
       headers: { 'Content-Type': blob.type || 'image/png' },
     });
   } catch {
-    if (layer === 'dem') return new Response(null, { status: 404 });
+    if (layer === 'dem') {
+      notifyDemLoad(false);
+      return new Response(null, { status: 404 });
+    }
     return new Response(TRANSPARENT_PNG, { headers: { 'Content-Type': 'image/png' } });
+  }
+}
+
+/**
+ * DEM load-outcome reporting for diagnostics. MapLibre suppresses tile
+ * error events for 404s (exactly what the offline DEM fallback returns),
+ * so failures are reported here, at the point they actually happen.
+ * The listener receives one call per DEM tile outcome (true = served).
+ */
+let demStatusListener: ((ok: boolean) => void) | null = null;
+
+export function onDemLoadStatus(cb: ((ok: boolean) => void) | null): void {
+  demStatusListener = cb;
+}
+
+function notifyDemLoad(ok: boolean): void {
+  try {
+    demStatusListener?.(ok);
+  } catch {
+    /* diagnostics must never break tile serving */
   }
 }
 

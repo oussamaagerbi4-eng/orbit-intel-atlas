@@ -59,7 +59,7 @@ import {
   type FeatureRef,
 } from "@/lib/geo3d";
 import { elevationProfile, type ProfileSample } from "@/lib/elevation";
-import { ensureRTLTextPlugin, offlineTileTemplate, registerOfflineTileProtocol } from "@/lib/offlineProtocol";
+import { ensureRTLTextPlugin, offlineTileTemplate, onDemLoadStatus, registerOfflineTileProtocol } from "@/lib/offlineProtocol";
 // Local bundled RTL text plugin (no CDN): Vite emits this as a separate
 // asset that the PWA precaches, so Arabic shaping also works offline.
 // The relative path is required: the package's "exports" map only exposes
@@ -466,6 +466,8 @@ export function Geo3DPage() {
   );
   const [override, setOverride] = useState<Override>(null);
   const [mapError, setMapError] = useState(false);
+  const [demLoadFailed, setDemLoadFailed] = useState(false);
+  const [webglLost, setWebglLost] = useState(false);
   const [mapRetry, setMapRetry] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [placeResults, setPlaceResults] = useState<TunisiaPlace[]>([]);
@@ -500,6 +502,22 @@ export function Geo3DPage() {
   const pendingCameraRef = useRef<GeoCamera | null>(null);
   // True only when we disabled doubleClickZoom for drawing and must restore it.
   const drawZoomWasEnabledRef = useRef(false);
+  const demFailStreakRef = useRef(0);
+
+  // DEM diagnostics: a single transient tile failure is normal (pan/zoom
+  // churn); only repeated failures surface the hint. Successes decay the
+  // streak by one instead of resetting it, so a few cached tiles succeeding
+  // cannot mask other tiles that are still failing; the hint clears only
+  // once the net streak drops back below the threshold.
+  function noteDemResult(ok: boolean) {
+    if (ok) {
+      demFailStreakRef.current = Math.max(0, demFailStreakRef.current - 1);
+      if (demFailStreakRef.current < 3) setDemLoadFailed(false);
+    } else {
+      demFailStreakRef.current += 1;
+      if (demFailStreakRef.current >= 3) setDemLoadFailed(true);
+    }
+  }
 
   // Camera saves are debounced: `moveend` fires for every animation frame of
   // a flight/pan, and each save rewrites the whole persisted app record.
@@ -565,6 +583,10 @@ export function Geo3DPage() {
     let raf = 0;
     let readyPoll: number | null = null;
     let readyHandler: (() => void) | null = null;
+    let demErrorHandler: ((e: unknown) => void) | null = null;
+    let demDataHandler: ((e: unknown) => void) | null = null;
+    let webglLostHandler: ((e: Event) => void) | null = null;
+    let demCanvasEl: HTMLCanvasElement | null = null;
     try {
       registerOfflineTileProtocol((name, fn) => {
         const mp = maplibregl as unknown as {
@@ -581,22 +603,42 @@ export function Geo3DPage() {
         () => maplibregl.getRTLTextPluginStatus(),
       );
       const cam = initialCameraRef.current;
+      // One-time migration of the legacy flat default camera (pitch ~0 at
+      // national zoom, saved by pre-terrain-default builds): raise it once
+      // to the terrain-friendly start and persist it through the normal
+      // save path below. Custom cameras never match both conditions and
+      // stay untouched; after migration pitch is 50, so this cannot repeat.
+      const isLegacyFlatCam =
+        !!cam && Math.abs(cam.pitch ?? 0) < 0.5 && cam.zoom <= 5.5;
+      const startCam: GeoCamera | undefined = isLegacyFlatCam
+        ? {
+            center: cam!.center,
+            zoom: 8.5,
+            pitch: 50,
+            ...(cam!.bearing !== undefined ? { bearing: cam!.bearing } : {}),
+          }
+        : cam;
       map = new maplibregl.Map({
         container: containerRef.current,
         style: buildStyle(),
-        center: cam ? [cam.center[0], cam.center[1]] : [TUNISIA_CENTER[1], TUNISIA_CENTER[0]],
+        center: startCam ? [startCam.center[0], startCam.center[1]] : [TUNISIA_CENTER[1], TUNISIA_CENTER[0]],
         // Clamp a restored camera saved before this ceiling existed (older
         // records may hold zoom up to 22); maxZoom below enforces it after.
         // No saved camera: start tilted at a zoom where relief is visible.
-        // A saved camera is always restored exactly as-is (clamped above).
-        zoom: cam ? Math.min(cam.zoom, GEO3D_MAX_ZOOM) : 8.5,
-        pitch: cam?.pitch ?? 50,
-        bearing: cam?.bearing ?? 0,
+        // A saved camera is restored exactly as-is (clamped above), except
+        // the one-time legacy-flat migration just above.
+        zoom: startCam ? Math.min(startCam.zoom, GEO3D_MAX_ZOOM) : 8.5,
+        pitch: startCam?.pitch ?? 50,
+        bearing: startCam?.bearing ?? 0,
         maxZoom: GEO3D_MAX_ZOOM,
         maxPitch: 85,
         attributionControl: { compact: true },
       });
       mapRef.current = map;
+      if (isLegacyFlatCam && startCam) {
+        const migrated = startCam;
+        void mutate((d) => ({ ...d, geoSettings: { ...d.geoSettings, camera: migrated } }));
+      }
       const markerStore = markersRef.current;
       map.addControl(
         new maplibregl.NavigationControl({ visualizePitch: true, showCompass: true, showZoom: true }),
@@ -666,6 +708,46 @@ export function Geo3DPage() {
           readyPoll = null;
         }
       }, 500);
+
+      // DEM diagnostics: the tile protocol reports served/failed DEM tiles
+      // directly (MapLibre suppresses error events for 404 tile failures);
+      // map 'error'/'data' events are a supplementary signal, classified
+      // strictly to the dem source so other layers never trigger the hint.
+      const onDemStatus = (ok: boolean) => {
+        if (mapRef.current === map) noteDemResult(ok);
+      };
+      onDemLoadStatus(onDemStatus);
+      demErrorHandler = (e: unknown) => {
+        if (mapRef.current !== map) return;
+        const ev = e as {
+          sourceId?: unknown;
+          target?: { id?: unknown } | null;
+          error?: { message?: unknown } | null;
+        } | null;
+        const sourceId =
+          typeof ev?.sourceId === "string"
+            ? ev.sourceId
+            : typeof ev?.target?.id === "string"
+              ? ev.target.id
+              : "";
+        const msg = typeof ev?.error?.message === "string" ? ev.error.message : "";
+        if (sourceId === "dem" || msg.includes("tiu-tile://dem") || msg.includes("/dem/"))
+          noteDemResult(false);
+      };
+      map.on("error", demErrorHandler);
+      demDataHandler = (e: unknown) => {
+        if (mapRef.current !== map) return;
+        const ev = e as { sourceId?: unknown; dataType?: unknown; sourceDataType?: unknown } | null;
+        if (ev?.sourceId === "dem" && ev?.dataType === "source" && ev?.sourceDataType === "content")
+          noteDemResult(true);
+      };
+      map.on("data", demDataHandler);
+      demCanvasEl = map.getCanvasContainer().querySelector("canvas");
+      webglLostHandler = (e: Event) => {
+        e.preventDefault();
+        if (mapRef.current === map) setWebglLost(true);
+      };
+      demCanvasEl?.addEventListener("webglcontextlost", webglLostHandler);
 
       map.on("mousemove", (e) => {
         cancelAnimationFrame(raf);
@@ -738,6 +820,24 @@ export function Geo3DPage() {
         } catch {
           /* map already gone */
         }
+      }
+      onDemLoadStatus(null);
+      if (demErrorHandler) {
+        try {
+          created.off("error", demErrorHandler);
+        } catch {
+          /* map already gone */
+        }
+      }
+      if (demDataHandler) {
+        try {
+          created.off("data", demDataHandler);
+        } catch {
+          /* map already gone */
+        }
+      }
+      if (webglLostHandler && demCanvasEl) {
+        demCanvasEl.removeEventListener("webglcontextlost", webglLostHandler);
       }
       if (drawZoomWasEnabledRef.current) {
         try {
@@ -2074,6 +2174,32 @@ export function Geo3DPage() {
         >
           <Mountain size={15} className="shrink-0" />
           <span>{t(lang, "g3DemOfflineHint")}</span>
+        </div>
+      )}
+      {demLoadFailed && (
+        <div
+          data-testid="geo3d-dem-error-hint"
+          className="glass rounded-2xl p-3 flex items-center gap-2 text-xs text-red-400"
+        >
+          <Mountain size={15} className="shrink-0" />
+          <span>{t(lang, "g3DemLoadFailed")}</span>
+        </div>
+      )}
+      {webglLost && (
+        <div
+          data-testid="geo3d-webgl-lost-hint"
+          className="glass rounded-2xl p-3 flex items-center justify-between gap-2 text-xs text-red-400"
+        >
+          <span>{t(lang, "g3WebglLost")}</span>
+          <button
+            onClick={() => {
+              setWebglLost(false);
+              setMapRetry((v) => v + 1);
+            }}
+            className={`${chipCls} justify-center shrink-0`}
+          >
+            {t(lang, "retry")}
+          </button>
         </div>
       )}
 

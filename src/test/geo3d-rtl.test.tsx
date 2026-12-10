@@ -55,6 +55,9 @@ const mocks = vi.hoisted(() => {
     off() {
       return this;
     }
+    getCanvasContainer() {
+      return document.createElement("div");
+    }
     addControl() {}
     queryTerrainElevation() {
       return 120;
