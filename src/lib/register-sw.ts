@@ -39,6 +39,42 @@ async function unregisterAppWorkers(): Promise<void> {
   );
 }
 
+/** Runtime cache for SSR navigation documents. Keep in sync with the
+ *  navigation `cacheName` in vite.config.ts (Workbox runtime caching). */
+export const OFFLINE_PAGES_CACHE = "tiu-pages";
+
+/**
+ * Refreshes the cached SSR document for every page path.
+ *
+ * Documents are only ever overwritten by a fresh successful response:
+ * failures leave any existing offline copy untouched, so a flaky network or
+ * a failed refresh can never destroy a working offline shell. Strings that
+ * fail to fetch count as `failed` and are otherwise ignored.
+ */
+export async function refreshOfflinePages(
+  fetchFn: typeof fetch = fetch,
+  cacheName: string = OFFLINE_PAGES_CACHE,
+  paths: readonly string[] = Object.values(PAGE_PATHS),
+): Promise<{ cached: number; failed: number }> {
+  const cache = await caches.open(cacheName);
+  const settled = await Promise.allSettled(
+    paths.map(async (path) => {
+      const res = await fetchFn(path, { cache: "no-store" });
+      if (!res.ok) throw new Error(`refresh failed for ${path}: ${res.status}`);
+      await cache.put(path, res.clone());
+    }),
+  );
+  let cached = 0;
+  let failed = 0;
+  for (const r of settled) {
+    if (r.status === "fulfilled") cached += 1;
+    else failed += 1;
+  }
+  return { cached, failed };
+}
+
+let refreshWired = false;
+
 export async function registerOfflineSupport(): Promise<void> {
   if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
 
@@ -54,18 +90,20 @@ export async function registerOfflineSupport(): Promise<void> {
   }
 
   try {
-    const registration = await navigator.serviceWorker.register(SW_URL);
+    await navigator.serviceWorker.register(SW_URL);
     await navigator.serviceWorker.ready;
-    // The worker only caches pages loaded after it took control, so store every
-    // screen now: each one must open without internet.
-    const cache = await caches.open(`workbox-runtime-${registration.scope}`);
-    const paths = new Set<string>([window.location.pathname, ...Object.values(PAGE_PATHS)]);
-    await Promise.all(
-      [...paths].map(async (path) => {
-        if (await cache.match(path)) return;
-        await cache.add(path).catch(() => undefined);
-      }),
-    );
+    // The worker only caches pages loaded after it took control, so store
+    // every screen now: each one must open without internet. Documents are
+    // refreshed on every load (and again when connectivity returns) so the
+    // cached HTML always matches the assets the current SW precached —
+    // failures keep the previous copy. Best-effort: never blocks startup.
+    void refreshOfflinePages().catch(() => undefined);
+    if (!refreshWired) {
+      refreshWired = true;
+      window.addEventListener("online", () => {
+        void refreshOfflinePages().catch(() => undefined);
+      });
+    }
   } catch {
     // Offline support is best-effort; the app still works online.
   }

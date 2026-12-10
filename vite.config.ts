@@ -28,12 +28,24 @@ export default defineConfig({
         manifest: false,
         workbox: {
           navigateFallback: null,
-          globPatterns: ["**/*.{js,css,svg,webmanifest,woff2}"],
+          skipWaiting: true,
+          clientsClaim: true,
+          // "html" precaches the per-route documents the Lovable build
+          // prerenders (<route>/index.html); when a build produces none, the
+          // runtime navigation cache below (refreshed by register-sw.ts)
+          // supplies the SSR documents instead. No static SPA index is assumed.
+          globPatterns: ["**/*.{js,css,html,svg,webmanifest,woff2}"],
           runtimeCaching: [
             {
               urlPattern: ({ request, url }) =>
                 request.mode === "navigate" && !url.pathname.startsWith("/~oauth"),
               handler: "NetworkFirst",
+              options: {
+                // Must match OFFLINE_PAGES_CACHE in src/lib/register-sw.ts,
+                // which seeds/refreshes these SSR documents for offline launch.
+                cacheName: "tiu-pages",
+                networkTimeoutSeconds: 5,
+              },
             },
             {
               urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/assets/"),
