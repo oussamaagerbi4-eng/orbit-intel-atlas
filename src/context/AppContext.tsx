@@ -20,6 +20,10 @@ interface AppContextValue {
   setLanguage: (l: 'ar' | 'fr') => void;
   mutate: (fn: (d: AppData) => AppData) => Promise<boolean>;
   setFiles: (fn: (f: StoredFile[]) => StoredFile[]) => Promise<boolean>;
+  /** True while the latest write of either store is not confirmed in IndexedDB. */
+  saveFailed: boolean;
+  /** Re-persists the latest in-memory snapshots through the same queues. */
+  retrySave: () => Promise<boolean>;
   logActivity: (kind: ActivityEntry['kind'], title: string, detail: string) => Promise<void>;
   toast: string | null;
   showToast: (msg: string) => void;
@@ -38,6 +42,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<AppData | null>(null);
   const [files, setFilesState] = useState<StoredFile[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [dataSaveFailed, setDataSaveFailed] = useState(false);
+  const [filesSaveFailed, setFilesSaveFailed] = useState(false);
 
   // The refs hold the authoritative in-memory snapshot. They are updated
   // synchronously so consecutive mutate() calls build on each other instead of
@@ -50,6 +56,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const dataWriteQueue = useRef<Promise<void>>(Promise.resolve());
   const filesWriteQueue = useRef<Promise<void>>(Promise.resolve());
 
+  // Per-store write sequences: a success clears that store's failure flag
+  // only when it belongs to the newest write; any failure raises its flag.
+  const dataSeqRef = useRef(0);
+  const filesSeqRef = useRef(0);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast((current) => (current === msg ? null : current)), 2600);
@@ -61,12 +72,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [showToast]);
 
   const persistData = useCallback(
-    (snapshot: AppData): Promise<boolean> => {
+    (snapshot: AppData, seq: number): Promise<boolean> => {
       const write = dataWriteQueue.current.then(async () => {
         try {
           await saveAppData(snapshot);
+          if (seq === dataSeqRef.current) setDataSaveFailed(false);
           return true;
         } catch {
+          setDataSaveFailed(true);
           notifySaveFailure();
           return false;
         }
@@ -78,12 +91,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const persistFiles = useCallback(
-    (snapshot: StoredFile[]): Promise<boolean> => {
+    (snapshot: StoredFile[], seq: number): Promise<boolean> => {
       const write = filesWriteQueue.current.then(async () => {
         try {
           await saveStoredFiles(snapshot);
+          if (seq === filesSeqRef.current) setFilesSaveFailed(false);
           return true;
         } catch {
+          setFilesSaveFailed(true);
           notifySaveFailure();
           return false;
         }
@@ -93,6 +108,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [notifySaveFailure]
   );
+
+  // Retries persist the LATEST in-memory snapshots through the same serial
+  // queues, so a retry can never overwrite newer changes: any mutation made
+  // after the retry queued writes behind it with a newer sequence.
+  const retrySave = useCallback(async (): Promise<boolean> => {
+    const d = dataRef.current;
+    const f = filesRef.current;
+    const [dataOk, filesOk] = await Promise.all([
+      d ? persistData(d, dataSeqRef.current) : Promise.resolve(true),
+      persistFiles(f, filesSeqRef.current),
+    ]);
+    return dataOk && filesOk;
+  }, [persistData, persistFiles]);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,7 +148,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const next = fn(prev);
       dataRef.current = next;
       setData(next);
-      return persistData(next);
+      const seq = ++dataSeqRef.current;
+      return persistData(next, seq);
     },
     [persistData]
   );
@@ -130,7 +159,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const next = fn(filesRef.current);
       filesRef.current = next;
       setFilesState(next);
-      return persistFiles(next);
+      const seq = ++filesSeqRef.current;
+      return persistFiles(next, seq);
     },
     [persistFiles]
   );
@@ -187,11 +217,49 @@ export function AppProvider({ children }: { children: ReactNode }) {
       logActivity,
       toast,
       showToast,
+      saveFailed: dataSaveFailed || filesSaveFailed,
+      retrySave,
     }),
-    [ready, data, files, setTheme, setLanguage, mutate, setFiles, logActivity, toast, showToast]
+    [
+      ready,
+      data,
+      files,
+      setTheme,
+      setLanguage,
+      mutate,
+      setFiles,
+      logActivity,
+      toast,
+      showToast,
+      dataSaveFailed,
+      filesSaveFailed,
+      retrySave,
+    ]
   );
 
-  return React.createElement(AppContext.Provider, { value }, children);
+  const lang = data?.language ?? 'ar';
+  return (
+    <AppContext.Provider value={value}>
+      {children}
+      {(dataSaveFailed || filesSaveFailed) && (
+        <div
+          data-testid="save-error-banner"
+          role="alert"
+          className="fixed bottom-20 inset-x-3 sm:inset-x-auto sm:right-3 sm:max-w-sm z-[70] glass rounded-2xl px-3 py-2.5 flex items-center justify-between gap-3 text-xs text-red-400"
+        >
+          <span>{t(lang, 'saveFailed')}</span>
+          <button
+            type="button"
+            data-testid="save-retry"
+            onClick={() => void retrySave()}
+            className="px-3 py-1.5 rounded-lg bg-accent-500/15 text-accent-500 font-semibold shrink-0"
+          >
+            {t(lang, 'retry')}
+          </button>
+        </div>
+      )}
+    </AppContext.Provider>
+  );
 }
 
 export function useNewId(): (prefix: string) => string {
