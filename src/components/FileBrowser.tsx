@@ -171,6 +171,33 @@ export function FileBrowser({
     setNotesTarget(null);
   }
 
+  async function deleteFolder(f: { id: string; parentId: string | null }) {
+    try {
+      if (!window.confirm(t(lang, 'deleteFolderConfirm'))) return;
+      // Move direct files to the parent folder FIRST and only proceed when
+      // that write is confirmed in IndexedDB: a folder left behind empty is
+      // consistent, a deleted folder with stranded contents is not. No file
+      // record or blob is ever deleted here.
+      const filesSaved = await setFiles((prev) =>
+        prev.map((x) => (x.folderId === f.id ? { ...x, folderId: f.parentId, updatedAt: Date.now() } : x))
+      );
+      if (!filesSaved) return;
+      // Remove the folder and reparent its direct subfolders in the same
+      // write. If this save fails, the folder still exists in storage with
+      // its files safely moved out — a consistent intermediate state.
+      await mutate((d) => ({
+        ...d,
+        folders: d.folders
+          .filter((x) => x.id !== f.id)
+          .map((x) => (x.parentId === f.id ? { ...x, parentId: f.parentId } : x)),
+      }));
+    } catch {
+      // Unexpected failure: abort without continuing the deletion and
+      // surface it instead of swallowing it silently.
+      showToast(t(lang, 'saveFailed'));
+    }
+  }
+
   async function handleMove(destination: string | null) {
     if (!moveTarget) return;
     await updateStoredFile(moveTarget.id, { folderId: destination });
@@ -324,30 +351,33 @@ export function FileBrowser({
       {subFolders.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {subFolders.map((f) => (
-            <button
+            <div
               key={f.id}
-              onDoubleClick={() => setFolderId(f.id)}
+              role="button"
+              tabIndex={0}
               onClick={() => setFolderId(f.id)}
-              className="glass rounded-xl p-4 flex items-center gap-3 hover:border-accent-500/40 transition-all group text-start"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setFolderId(f.id);
+                }
+              }}
+              className="glass rounded-xl p-4 flex items-center gap-3 hover:border-accent-500/40 transition-all group text-start cursor-pointer"
             >
               <Folder size={20} className="text-amber-400 shrink-0" />
               <span className="text-sm font-medium truncate flex-1">{f.name}</span>
-              <span
-                role="button"
-                tabIndex={0}
+              <button
+                type="button"
+                aria-label={t(lang, 'delete')}
                 onClick={(e) => {
                   e.stopPropagation();
-                  void (async () => {
-                    if (window.confirm(`${t(lang, 'deleteFolderConfirm')}`)) {
-                      await mutate((d) => ({ ...d, folders: d.folders.filter((x) => x.id !== f.id) }));
-                    }
-                  })();
+                  void deleteFolder(f);
                 }}
-                className="opacity-0 group-hover:opacity-100 transition-opacity text-surface-400 hover:text-red-500"
+                className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-surface-400 hover:text-red-500 p-1.5 -m-1 shrink-0"
               >
                 <Trash2 size={14} />
-              </span>
-            </button>
+              </button>
+            </div>
           ))}
         </div>
       )}
