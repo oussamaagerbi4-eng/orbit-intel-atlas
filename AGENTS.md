@@ -30,7 +30,7 @@ use the editor.
 <!-- LOVABLE:END -->
 
 ## TIU app structure (migrated from Bolt)
-- All data is local to the browser (IndexedDB via `src/lib/fileStore.ts`, exposed by `src/context/AppContext.tsx`); there is no backend. Why: the app is offline-first by requirement.
+- All app data remains local to the browser (IndexedDB via `src/lib/fileStore.ts`, exposed by `src/context/AppContext.tsx`). Lovable Cloud is connected for explicitly requested backend features, but enabling it does not sync or migrate app data. Why: the app is offline-first by requirement.
 - Screens live in `src/screens/*Screen.tsx`; route files in `src/routes/` stay thin wrappers with `head()`. Page ids and paths are defined once in `src/lib/pages.ts`. Why: keeps the imported Bolt screens intact and routing in one place.
 - Nothing that reads saved data renders on the server: `AppFrame` in `__root.tsx` shows the loading screen until `ready`. Leaflet loads only via `React.lazy` inside `<ClientOnly>` (`src/routes/geo.tsx`). Why: IndexedDB and Leaflet need the browser.
 - Colors use the `surface-*` and `accent-*` palettes and the `glass` utility defined in `src/styles.css`. Why: the imported design is built on them.
