@@ -136,6 +136,8 @@ function RootComponent() {
 
   useEffect(() => {
     void registerOfflineSupport();
+    // Android hardware back inside the APK (no-op on web).
+    void import("@/lib/capacitorBack").then((m) => m.initCapacitorBackButton());
   }, []);
 
   return (

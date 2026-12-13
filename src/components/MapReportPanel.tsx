@@ -190,7 +190,7 @@ export function MapReportPanel({
         tableMoreLabel: t(lang, "mapReportMore"),
       });
       const blob = kind === "png" ? await canvasToPngBlob(canvas) : await canvasToPdfBlob(canvas);
-      downloadBlob(blob, `map-report-${tunisTodayKey()}.${kind}`);
+      await downloadBlob(blob, `map-report-${tunisTodayKey()}.${kind}`);
     } catch (err) {
       setErrorKey(err instanceof MapCaptureError ? "mapReportTilesError" : "mapReportFailed");
     } finally {

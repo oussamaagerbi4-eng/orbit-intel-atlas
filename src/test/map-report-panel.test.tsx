@@ -168,9 +168,8 @@ describe("MapReportPanel", () => {
   });
 
   it("exports a PNG download from the composed canvas", async () => {
-    const createObjectURL = vi.fn(() => "blob:fake");
-    const revokeObjectURL = vi.fn();
-    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fake");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     await renderPanel(async () => stubScene());
 
     const pngBtn = await screen.findByRole("button", { name: new RegExp(t("ar", "mapReportPng")) });

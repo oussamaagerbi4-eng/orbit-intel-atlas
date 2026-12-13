@@ -1,0 +1,99 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { handleBackButton, initCapacitorBackButton } from "@/lib/capacitorBack";
+import { saveBlobNative } from "@/lib/nativeSave";
+
+const mocks = vi.hoisted(() => ({
+  isNativePlatform: vi.fn(() => false),
+  writeFile: vi.fn(async () => ({ uri: "file:///cache/report.png" })),
+  share: vi.fn(async () => ({})),
+  addListener: vi.fn(async () => ({ remove: async () => {} })),
+  exitApp: vi.fn(async () => {}),
+}));
+
+vi.mock("@capacitor/core", () => ({
+  Capacitor: { isNativePlatform: mocks.isNativePlatform },
+}));
+
+vi.mock("@capacitor/filesystem", () => ({
+  Filesystem: { writeFile: mocks.writeFile },
+  Directory: { Cache: "CACHE" },
+}));
+
+vi.mock("@capacitor/share", () => ({
+  Share: { share: mocks.share },
+}));
+
+vi.mock("@capacitor/app", () => ({
+  App: { addListener: mocks.addListener, exitApp: mocks.exitApp },
+}));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.isNativePlatform.mockReturnValue(false);
+});
+
+describe("handleBackButton", () => {
+  it("goes back in the WebView history while something can go back", () => {
+    const goBack = vi.fn();
+    const exitApp = vi.fn();
+    handleBackButton({ canGoBack: true, goBack, exitApp });
+    expect(goBack).toHaveBeenCalledTimes(1);
+    expect(exitApp).not.toHaveBeenCalled();
+  });
+
+  it("exits the app at the root (nothing left to go back to)", () => {
+    const goBack = vi.fn();
+    const exitApp = vi.fn();
+    handleBackButton({ canGoBack: false, goBack, exitApp });
+    expect(exitApp).toHaveBeenCalledTimes(1);
+    expect(goBack).not.toHaveBeenCalled();
+  });
+});
+
+describe("saveBlobNative", () => {
+  it("does nothing on web (caller falls back to anchor download)", async () => {
+    const handled = await saveBlobNative(new Blob(["hello"]), "x.txt");
+    expect(handled).toBe(false);
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("writes base64 via Filesystem and opens the share sheet on Android", async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    const handled = await saveBlobNative(new Blob(["hello"], { type: "text/plain" }), "x.txt");
+    expect(handled).toBe(true);
+    expect(mocks.writeFile).toHaveBeenCalledWith({
+      path: "x.txt",
+      directory: "CACHE",
+      data: "aGVsbG8=",
+    });
+    expect(mocks.share).toHaveBeenCalledWith({
+      title: "x.txt",
+      url: "file:///cache/report.png",
+    });
+  });
+});
+
+describe("initCapacitorBackButton", () => {
+  it("is a no-op on web", async () => {
+    await initCapacitorBackButton();
+    expect(mocks.addListener).not.toHaveBeenCalled();
+  });
+
+  it("registers the back handler on Android and routes canGoBack", async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    const backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    await initCapacitorBackButton();
+    expect(mocks.addListener).toHaveBeenCalledWith("backButton", expect.any(Function));
+
+    const handler = (
+      mocks.addListener.mock.calls[0] as unknown as [string, (e: { canGoBack: boolean }) => void]
+    )[1];
+    handler({ canGoBack: true });
+    expect(backSpy).toHaveBeenCalled();
+    expect(mocks.exitApp).not.toHaveBeenCalled();
+
+    handler({ canGoBack: false });
+    expect(mocks.exitApp).toHaveBeenCalled();
+  });
+});
