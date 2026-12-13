@@ -713,7 +713,7 @@ function FileCard({
         aria-label={t(lang, 'pinFavorite')}
         className="absolute top-2.5 end-2.5 p-1"
       >
-        <Star size={15} className={file.favorite ? 'fill-amber-400 text-amber-400' : 'text-surface-300 dark:text-surface-600 opacity-0 group-hover:opacity-100 transition-opacity'} />
+        <Star size={15} className={file.favorite ? 'fill-amber-400 text-amber-400' : 'text-surface-300 dark:text-surface-600 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity'} />
       </button>
       <button onClick={onPreview} className="flex flex-col items-center gap-2 w-full">
         <div className="w-14 h-14 rounded-2xl bg-surface-100 dark:bg-surface-800/80 flex items-center justify-center">
