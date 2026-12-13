@@ -240,6 +240,54 @@ describe("nested sheet inside a Modal (back-button coordination)", () => {
   });
 });
 
+describe("portal rendering (backdrop-filter containing block)", () => {
+  it("Sheet dialog is portaled to document.body, escaping glass ancestors", async () => {
+    await renderReady(
+      <div className="glass">
+        <CustomSelect
+          ariaLabel={t("ar", "weatherGovernorate")}
+          value="gov-tunis"
+          onChange={() => {}}
+          options={govOptions}
+        />
+      </div>,
+    );
+    fireEvent.click(screen.getByLabelText(t("ar", "weatherGovernorate")));
+    const dialog = await screen.findByRole("dialog");
+    // Backdrop (dialog's parent) must be a direct child of <body>, not nested
+    // inside the glass wrapper (which has backdrop-filter).
+    expect(dialog.parentElement?.parentElement).toBe(document.body);
+  });
+
+  it("Modal dialog is portaled to document.body", async () => {
+    await renderReady(
+      <div className="glass">
+        <Modal open onClose={() => {}} title="Parent">
+          <p>modal body</p>
+        </Modal>
+      </div>,
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.parentElement?.parentElement).toBe(document.body);
+  });
+
+  it("a sheet opened from a Modal stays on top in document order", async () => {
+    await renderReady(<NestedDemo onPick={() => {}} />);
+    expect(await screen.findByText("parent content")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(t("ar", "weatherGovernorate")));
+    await screen.findByRole("option", { name: "أريانة" });
+
+    const dialogs = screen.getAllByRole("dialog");
+    expect(dialogs.length).toBe(2);
+    const [modalDialog, sheetDialog] = dialogs;
+    expect(modalDialog!.compareDocumentPosition(sheetDialog!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(sheetDialog!.parentElement?.parentElement).toBe(document.body);
+  });
+});
+
 function fmtMediumAr(key: string) {
   return new Intl.DateTimeFormat("ar-TN", {
     dateStyle: "medium",

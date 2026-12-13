@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { t } from '@/lib/i18n';
@@ -54,7 +55,10 @@ export function Modal({
   }, [open, onClose]);
 
   if (!visible) return null;
-  return (
+  // Portal to <body>: ancestors with backdrop-filter (e.g. glass headers)
+  // would otherwise become the containing block for `fixed` and clip the
+  // dialog. dir/lang/theme live on <html>, so they still apply.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
       onMouseDown={(e) => {
@@ -82,6 +86,7 @@ export function Modal({
         </div>
         <div className="p-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
