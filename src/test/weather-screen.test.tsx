@@ -414,6 +414,11 @@ describe("WeatherPage", () => {
     const rows = screen.getAllByText(/°–\d+°/);
     expect(rows.length).toBeGreaterThanOrEqual(7);
     expect(rows[0]!.closest("button")).toHaveTextContent(fmtDateFor("2026-12-15"));
+    // The full date stays visible on narrow phones (no truncation).
+    const dateSpan = Array.from(rows[0]!.closest("button")!.querySelectorAll("span")).find(
+      (s) => s.textContent === fmtDateFor("2026-12-15"),
+    );
+    expect(dateSpan?.className).not.toContain("truncate");
   });
 
   it("choosing a date beyond the returned forecast shows no data, never good", async () => {

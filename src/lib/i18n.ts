@@ -315,7 +315,7 @@ const ar = {
   weatherTomorrow: 'غداً',
   weatherWeek: '7 أيام',
   weatherPickDate: 'اختيار اليوم',
-  weatherOutlook: '٧ أيام من اليوم المختار',
+  weatherOutlook: '7 أيام من اليوم المختار',
   weatherTempMax: 'الحرارة العظمى',
   weatherTempMin: 'الحرارة الصغرى',
   weatherWind: 'الرياح',

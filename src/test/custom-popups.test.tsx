@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppProvider } from "@/context/AppContext";
+import { Modal } from "@/components/Modal";
 import { CustomSelect } from "@/components/CustomSelect";
 import { DatePickerSheet } from "@/components/DatePickerSheet";
 import { DEFAULT_GEO_SETTINGS, type AppData } from "@/lib/dataStore";
@@ -45,7 +47,11 @@ function makeData(language: "ar" | "fr"): AppData {
   };
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  // Drain async history.back() popstate deliveries queued by the previous
+  // test's unmount cleanups, so they cannot land mid-test (afterEach hooks
+  // here run LIFO, before RTL's cleanup, so draining must happen up front).
+  await settle(450);
   vi.clearAllMocks();
   storeMocks.loadAppData.mockResolvedValue(makeData("ar"));
   storeMocks.listStoredFiles.mockResolvedValue([]);
@@ -55,7 +61,7 @@ beforeEach(() => {
 
 async function renderReady(ui: React.ReactNode) {
   const utils = render(<AppProvider>{ui}</AppProvider>);
-  await screen.findByRole("button");
+  await screen.findAllByRole("button");
   return utils;
 }
 
@@ -127,17 +133,19 @@ describe("CustomSelect", () => {
     await screen.findByRole("option", { name: "أريانة" });
     fireEvent.mouseDown(screen.getByRole("dialog").parentElement!);
     await waitFor(() => expect(screen.queryByRole("option", { name: "أريانة" })).toBeNull());
+    await settle(300);
 
     // Escape.
     fireEvent.click(trigger);
     await screen.findByRole("option", { name: "أريانة" });
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("option", { name: "أريانة" })).toBeNull());
+    await settle(300);
 
-    // Android/browser back (popstate consumed by the popup).
+    // Android/browser back (real history traversal, as on device).
     fireEvent.click(trigger);
     await screen.findByRole("option", { name: "أريانة" });
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.history.back();
     await waitFor(() => expect(screen.queryByRole("option", { name: "أريانة" })).toBeNull());
   });
 
@@ -156,6 +164,79 @@ describe("CustomSelect", () => {
     const search = await screen.findByLabelText(t("fr", "searchPlaceholder"));
     fireEvent.change(search, { target: { value: "zzzzz" } });
     expect(await screen.findByText(t("fr", "noResults"))).toBeTruthy();
+  });
+});
+
+function NestedDemo({ onPick }: { onPick: (v: string) => void }) {
+  const [modalOpen, setModalOpen] = useState(true);
+  return (
+    <>
+      <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Parent">
+        <p>parent content</p>
+        <CustomSelect
+          ariaLabel={t("ar", "weatherGovernorate")}
+          value="gov-tunis"
+          onChange={onPick}
+          options={govOptions}
+        />
+      </Modal>
+    </>
+  );
+}
+
+async function settle(ms: number) {
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, ms));
+  });
+}
+
+describe("nested sheet inside a Modal (back-button coordination)", () => {
+  it("closing the sheet via UI does not close the parent Modal", async () => {
+    await renderReady(<NestedDemo onPick={() => {}} />);
+    expect(await screen.findByText("parent content")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(t("ar", "weatherGovernorate")));
+    fireEvent.click(await screen.findByRole("option", { name: "صفاقس" }));
+    await waitFor(() => expect(screen.queryByRole("option", { name: "صفاقس" })).toBeNull());
+    // Give any erroneous popstate from the sheet's history.back() time to
+    // (wrongly) close the parent, including its exit animation.
+    await settle(600);
+    expect(screen.getByText("parent content")).toBeTruthy();
+  });
+
+  it("back closes one popup at a time: sheet first, then the Modal", async () => {
+    await renderReady(<NestedDemo onPick={() => {}} />);
+    expect(await screen.findByText("parent content")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText(t("ar", "weatherGovernorate")));
+    await screen.findByRole("option", { name: "أريانة" });
+
+    window.history.back();
+    await waitFor(() => expect(screen.queryByRole("option", { name: "أريانة" })).toBeNull());
+    await settle(600);
+    expect(screen.getByText("parent content")).toBeTruthy();
+
+    window.history.back();
+    await waitFor(() => expect(screen.queryByText("parent content")).toBeNull());
+  });
+
+  it("quick open → close → reopen keeps only the sheet behaviour, parent intact", async () => {
+    await renderReady(<NestedDemo onPick={() => {}} />);
+    expect(await screen.findByText("parent content")).toBeTruthy();
+    const trigger = screen.getByLabelText(t("ar", "weatherGovernorate"));
+
+    // Open and immediately close via a pick, then immediately reopen.
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("option", { name: "صفاقس" }));
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("option", { name: "أريانة" })).toBeTruthy();
+
+    // The suppressed popstate from the first close must not close anything;
+    // a real back press now closes only the reopened sheet.
+    window.history.back();
+    await waitFor(() => expect(screen.queryByRole("option", { name: "أريانة" })).toBeNull());
+    await settle(600);
+    expect(screen.getByText("parent content")).toBeTruthy();
   });
 });
 

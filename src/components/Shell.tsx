@@ -123,7 +123,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
           >
             <Menu size={20} />
           </button>
-          <h1 className="font-bold text-lg flex-1 truncate">{t(lang, NAV.find((n) => n.id === page)?.key || 'dashboard')}</h1>
+          <h1 className="font-bold text-lg flex-1">{t(lang, NAV.find((n) => n.id === page)?.key || 'dashboard')}</h1>
           <CustomSelect
             value={lang}
             onChange={(v) => setLanguage(v as 'ar' | 'fr')}

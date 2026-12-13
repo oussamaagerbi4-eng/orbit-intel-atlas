@@ -102,6 +102,9 @@ describe("Shell navigation (Geo3D visibility)", () => {
     const desktopAside = document.querySelector("aside");
     expect(desktopAside?.className).toContain("overflow-y-auto");
     expect(desktopAside?.className).toContain("lg:flex");
+
+    // The header title is never truncated on narrow screens.
+    expect(screen.getByRole("heading", { level: 1 }).className).not.toContain("truncate");
   });
 
   it("mobile drawer contains the Geo3D link, scrolls vertically, and navigates to /geo3d", async () => {

@@ -470,7 +470,7 @@ export function WeatherPage() {
               className={`w-full glass rounded-xl px-3 py-2.5 flex items-center gap-3 text-start text-xs ${active ? activeChip : ""}`}
             >
               <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${VERDICT_DOT[v.level]}`} />
-              <span className="font-semibold min-w-0 flex-1 truncate">{fmtDate(key)}</span>
+              <span className="font-semibold flex-1">{fmtDate(key)}</span>
               {d ? (
                 <>
                   <span dir="ltr" className="shrink-0">
