@@ -263,7 +263,7 @@ export function composeReportCanvas(
   const headerWrapped: Array<{ lines: string[]; size: number; weight: string; color: string }> = [];
   let headerH = 0;
   for (const line of headerLines) {
-    ctx.font = `${line.weight} ${line.size}px sans-serif`;
+    ctx.font = `${line.weight} ${line.size}px Inter, Cairo, sans-serif`;
     const wrapped = wrapText(ctx, line.text, contentW - 8);
     headerWrapped.push({ ...line, lines: wrapped });
     headerH += wrapped.length * (line.size + 6) + 2;
@@ -300,7 +300,7 @@ export function composeReportCanvas(
   // Header.
   let hy = pad;
   for (const line of headerWrapped) {
-    ctx.font = `${line.weight} ${line.size}px sans-serif`;
+    ctx.font = `${line.weight} ${line.size}px Inter, Cairo, sans-serif`;
     ctx.fillStyle = line.color;
     for (const part of line.lines) {
       ctx.fillText(part, textX, hy);
@@ -333,7 +333,7 @@ export function composeReportCanvas(
       : kind === "route"
         ? settings.showRoutes
         : settings.showZones;
-  ctx.font = "11px sans-serif";
+  ctx.font = "11px Inter, Cairo, sans-serif";
   for (const p of scene.points) {
     if (!kindEnabled(p.kind)) continue;
     const lines: Array<{ text: string; ltr?: boolean }> = [];
@@ -372,7 +372,7 @@ export function composeReportCanvas(
 
   // Legend (inside map, end corner, above the attribution strip).
   if (settings.showLegend && scene.legend.length > 0) {
-    ctx.font = "12px sans-serif";
+    ctx.font = "12px Inter, Cairo, sans-serif";
     const labelW = Math.max(...scene.legend.map((e) => ctx.measureText(e.label).width));
     const boxW = labelW + 44;
     const boxH = scene.legend.length * 20 + 14;
@@ -421,7 +421,7 @@ export function composeReportCanvas(
     ctx.fill();
     ctx.restore();
     ctx.fillStyle = INK;
-    ctx.font = "bold 9px sans-serif";
+    ctx.font = "bold 9px Inter, Cairo, sans-serif";
     ctx.textAlign = "center";
     ctx.direction = "ltr";
     ctx.fillText("N", cx, cy + 5);
@@ -437,7 +437,7 @@ export function composeReportCanvas(
       const bx = pad + 10;
       const by = mapBottom - attrH - 18;
       const half = px / 2;
-      ctx.font = "11px sans-serif";
+      ctx.font = "11px Inter, Cairo, sans-serif";
       ctx.fillStyle = "rgba(255,255,255,0.9)";
       rr(ctx, bx - 6, by - 16, px + 12, 30, 6);
       ctx.fill();
@@ -463,7 +463,7 @@ export function composeReportCanvas(
   ctx.fillStyle = "rgba(17,24,39,0.72)";
   ctx.fillRect(pad, mapBottom - attrH, contentW, attrH);
   ctx.fillStyle = "#ffffff";
-  ctx.font = "11px sans-serif";
+  ctx.font = "11px Inter, Cairo, sans-serif";
   ctx.direction = "ltr";
   ctx.textAlign = "left";
   ctx.fillText(
@@ -477,13 +477,13 @@ export function composeReportCanvas(
   // Points table below the map.
   if (settings.showPointsTable && tableRows.length > 0) {
     let ty = mapBottom + 14;
-    ctx.font = "bold 15px sans-serif";
+    ctx.font = "bold 15px Inter, Cairo, sans-serif";
     ctx.fillStyle = INK;
     if (opts.tableTitle) {
       ctx.fillText(truncateToWidth(ctx, opts.tableTitle, contentW - 8), textX, ty);
       ty += 24;
     }
-    ctx.font = "12px sans-serif";
+    ctx.font = "12px Inter, Cairo, sans-serif";
     for (const row of shownRows) {
       let line = `${row.name} — ${formatReportCoords(row.lat, row.lng)}`;
       if (row.extraLabel) line += ` · ${row.extraLabel}`;
@@ -502,6 +502,24 @@ export function composeReportCanvas(
 
   ctx.restore();
   return canvas;
+}
+
+/**
+ * Loads the bundled Cairo/Inter faces used by the report canvas so exports
+ * never fall back to a system font. Safe no-op when fonts already loaded
+ * or the FontFace API is unavailable (the stack still renders).
+ */
+export async function ensureReportFonts(): Promise<void> {
+  try {
+    await Promise.all([
+      document.fonts.load("400 16px Inter"),
+      document.fonts.load("700 16px Inter"),
+      document.fonts.load("400 16px Cairo"),
+      document.fonts.load("700 16px Cairo"),
+    ]);
+  } catch {
+    /* best-effort: preview/export fall back to the font stack */
+  }
 }
 
 /** Renders the composed canvas to a PNG blob; throws MapCaptureError if tainted. */

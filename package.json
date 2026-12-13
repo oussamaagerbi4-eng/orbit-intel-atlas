@@ -27,6 +27,8 @@
     "@capacitor/core": "^9.2.0",
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/share": "^9.0.2",
+    "@fontsource/cairo": "^5.3.1",
+    "@fontsource/inter": "^5.3.2",
     "@hookform/resolvers": "^5.2.2",
     "@mapbox/mapbox-gl-rtl-text": "0.3.0",
     "@radix-ui/react-accordion": "^1.2.12",
