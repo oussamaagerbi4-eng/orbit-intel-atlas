@@ -414,7 +414,7 @@ function TaskEditor({
               <span className={`text-xs flex-1 truncate ${task.done ? 'line-through text-surface-400' : ''}`}>{task.title}</span>
               <button
                 onClick={() => onDelete([...chain, task.id])}
-                className="opacity-0 group-hover:opacity-100 text-surface-400 hover:text-red-500 transition-opacity"
+                className="opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 text-surface-400 hover:text-red-500 transition-opacity"
                 aria-label={t(lang, 'delete')}
               >
                 <Trash2 size={12} />

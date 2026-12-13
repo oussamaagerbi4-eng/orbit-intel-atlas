@@ -190,6 +190,15 @@ describe("folder deletion safety", () => {
     expect(trash.className).toContain("[@media(hover:hover)]:opacity-0");
     expect(trash.className).toContain("[@media(hover:hover)]:group-hover:opacity-100");
 
+    // The favorite star follows the same touch rule (visible without hover).
+    const starClasses =
+      screen.getAllByLabelText(t("ar", "pinFavorite"))[0]
+        ?.querySelector("svg")
+        ?.getAttribute("class")
+        ?.split(" ") ?? [];
+    expect(starClasses).toContain("[@media(hover:hover)]:opacity-0");
+    expect(starClasses).not.toContain("opacity-0");
+
     // Tapping the folder name navigates into it without asking to delete.
     fireEvent.click(screen.getByText("FolderA"));
     expect(screen.queryByText(t("ar", "deleteFolderConfirm"))).toBeNull();
