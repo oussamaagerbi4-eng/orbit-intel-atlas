@@ -10,6 +10,9 @@ export interface GovernorateWeatherTarget {
   lng: number;
 }
 
+/** Forecast horizon in days, today included (today … today+15 in Africa/Tunis). */
+export const WEATHER_FORECAST_DAYS = 16;
+
 /** The 24 Tunisian governorates, in the bundled places-data order. */
 export const GOVERNORATES: GovernorateWeatherTarget[] = TUNISIA_PLACES.filter(
   (p) => p.kind === "governorate",
@@ -128,7 +131,7 @@ export function evaluateWeather(
 
 const OPEN_METEO_BASE = "https://api.open-meteo.com/v1/forecast";
 
-/** Builds the Open-Meteo request URL for one governorate (7 days, Africa/Tunis). */
+/** Builds the Open-Meteo request URL for one governorate (16 days, Africa/Tunis). */
 export function buildOpenMeteoUrl(target: GovernorateWeatherTarget): string {
   const params = new URLSearchParams({
     latitude: String(target.lat),
@@ -137,7 +140,7 @@ export function buildOpenMeteoUrl(target: GovernorateWeatherTarget): string {
       "temperature_2m_max,temperature_2m_min,wind_speed_10m_max,wind_gusts_10m_max,precipitation_sum,precipitation_probability_max,sunrise,sunset,sunshine_duration",
     hourly: "visibility,cloud_cover",
     timezone: "Africa/Tunis",
-    forecast_days: "7",
+    forecast_days: String(WEATHER_FORECAST_DAYS),
   });
   return `${OPEN_METEO_BASE}?${params.toString()}`;
 }
@@ -212,7 +215,7 @@ export function parseOpenMeteoForecast(json: unknown): DayForecast[] {
   });
 }
 
-/** Fetches and parses the 7-day forecast for one governorate. Throws on HTTP/network failure. */
+/** Fetches and parses the 16-day forecast for one governorate. Throws on HTTP/network failure. */
 export async function fetchGovernorateWeather(
   target: GovernorateWeatherTarget,
   fetchFn: typeof fetch = fetch,
@@ -224,9 +227,9 @@ export async function fetchGovernorateWeather(
 
 // --- Offline cache (last fetched forecast per governorate, in localStorage) ---
 
-// v2: v1 entries used the old rain_sum field and unaligned cached days, so
-// they are intentionally invalidated rather than migrated.
-export const WEATHER_CACHE_KEY = "tiu-weather-cache-v2";
+// v3: v2 entries only held the old 7-day forecast, so they are intentionally
+// invalidated rather than migrated to the 16-day horizon.
+export const WEATHER_CACHE_KEY = "tiu-weather-cache-v3";
 const CACHE_KEY = WEATHER_CACHE_KEY;
 
 /** Cached forecasts older than this (12 h) must be flagged to the user. */
@@ -290,6 +293,32 @@ export function addDaysToKey(dateKey: string, days: number): string {
 /** Drops forecast days before todayKey (ISO keys compare lexicographically). */
 export function upcomingDays(days: DayForecast[], todayKey: string): DayForecast[] {
   return days.filter((d) => d.date >= todayKey);
+}
+
+/** True when key is a real calendar date in YYYY-MM-DD form. */
+export function isValidDateKey(key: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) return false;
+  const d = new Date(`${key}T12:00:00Z`);
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === key;
+}
+
+/**
+ * Clamps a chosen date key into [todayKey, todayKey + maxDays - 1].
+ * Invalid or past values fall back to todayKey; future overflow to the max.
+ */
+export function clampDateKey(
+  dateKey: string,
+  todayKey: string,
+  maxDays: number = WEATHER_FORECAST_DAYS,
+): string {
+  if (!isValidDateKey(dateKey) || dateKey < todayKey) return todayKey;
+  const maxKey = addDaysToKey(todayKey, maxDays - 1);
+  return dateKey > maxKey ? maxKey : dateKey;
+}
+
+/** `count` consecutive date keys starting at startKey. */
+export function dateKeysRange(startKey: string, count: number): string[] {
+  return Array.from({ length: count }, (_, i) => addDaysToKey(startKey, i));
 }
 
 /** The forecast for an exact date key, or null when that date is absent. */
