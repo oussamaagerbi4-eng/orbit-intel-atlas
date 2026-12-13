@@ -18,12 +18,17 @@ import { t, type TranslationKey } from "@/lib/i18n";
 import {
   DEFAULT_WEATHER_THRESHOLDS,
   GOVERNORATES,
+  addDaysToKey,
   evaluateWeather,
   fetchGovernorateWeather,
+  forecastForDate,
   getCachedForecast,
   getMoonInfo,
+  isForecastStale,
   putCachedForecast,
   sanitizeThresholds,
+  tunisTodayKey,
+  upcomingDays,
   type DayForecast,
   type MoonPhaseKey,
   type WeatherReasonKey,
@@ -92,10 +97,6 @@ function fmtNum(v: number | null, digits = 0): string {
   return v === null ? "—" : v.toFixed(digits);
 }
 
-function todayInTunis(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Tunis" }).format(new Date());
-}
-
 export function WeatherPage() {
   const { data, mutate } = useApp();
   const lang = data.language;
@@ -151,16 +152,24 @@ export function WeatherPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [govId]);
 
-  const rawIdx = mode === "today" ? 0 : mode === "tomorrow" ? 1 : selectedIdx;
-  const idx = days && days.length > 0 ? Math.min(rawIdx, days.length - 1) : rawIdx;
-  const selectedDay = days?.[idx] ?? null;
+  // Today/Tomorrow are anchored to the real Africa/Tunis calendar date, never
+  // to the first entry of a (possibly stale) cached list. Past days are dropped.
+  const todayKey = tunisTodayKey();
+  const upcoming = useMemo(() => (days ? upcomingDays(days, todayKey) : []), [days, todayKey]);
+  const selectedDay =
+    mode === "today"
+      ? forecastForDate(upcoming, todayKey)
+      : mode === "tomorrow"
+        ? forecastForDate(upcoming, addDaysToKey(todayKey, 1))
+        : (upcoming[Math.min(selectedIdx, upcoming.length - 1)] ?? null);
+  const cacheTooOld = stale && fetchedAt !== null && isForecastStale(fetchedAt, Date.now());
   const verdict = useMemo(
     () => evaluateWeather(selectedDay, thresholds),
     [selectedDay, thresholds],
   );
   const moon = useMemo(
-    () => getMoonInfo(selectedDay?.date ?? todayInTunis(), gov.lat, gov.lng),
-    [selectedDay?.date, gov.lat, gov.lng],
+    () => getMoonInfo(selectedDay?.date ?? todayKey, gov.lat, gov.lng),
+    [selectedDay?.date, todayKey, gov.lat, gov.lng],
   );
 
   const fmtDate = (dateISO: string) =>
@@ -340,8 +349,20 @@ export function WeatherPage() {
         )}
       </section>
 
+      {cacheTooOld && (
+        <section
+          role="status"
+          className="rounded-2xl border border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 px-4 py-2.5 text-xs font-medium"
+        >
+          {t(lang, "weatherStaleWarning")}
+        </section>
+      )}
+
       {/* Selected-day detail (re-animates on governorate/day change; disabled under reduced-motion) */}
-      <div key={`${gov.id}-${mode}-${idx}`} className="animate-fade-up space-y-4">
+      <div
+        key={`${gov.id}-${mode}-${selectedDay?.date ?? "none"}`}
+        className="animate-fade-up space-y-4"
+      >
         <section
           className={`rounded-2xl border p-4 flex flex-wrap items-center gap-3 ${VERDICT_BADGE[verdict.level]}`}
           data-testid="weather-verdict"
@@ -361,7 +382,7 @@ export function WeatherPage() {
               ))}
             </span>
           )}
-          {!loading && !days && <span className="text-xs">{t(lang, "weatherUnavailable")}</span>}
+          {!loading && !selectedDay && <span className="text-xs">{t(lang, "weatherNoData")}</span>}
         </section>
 
         <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -406,16 +427,16 @@ export function WeatherPage() {
       </div>
 
       {/* 7-day overview */}
-      {mode === "week" && days && (
+      {mode === "week" && upcoming.length > 0 && (
         <section className="space-y-2 animate-fade-up" key={`week-${gov.id}`}>
-          {days.map((d, i) => {
+          {upcoming.map((d, i) => {
             const v = evaluateWeather(d, thresholds);
             return (
               <button
                 key={d.date}
                 onClick={() => setSelectedIdx(i)}
-                aria-pressed={idx === i}
-                className={`w-full glass rounded-xl px-3 py-2.5 flex items-center gap-3 text-start text-xs ${idx === i ? activeChip : ""}`}
+                aria-pressed={selectedDay?.date === d.date}
+                className={`w-full glass rounded-xl px-3 py-2.5 flex items-center gap-3 text-start text-xs ${selectedDay?.date === d.date ? activeChip : ""}`}
               >
                 <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${VERDICT_DOT[v.level]}`} />
                 <span className="font-semibold min-w-0 flex-1 truncate">{fmtDate(d.date)}</span>

@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppProvider, useApp } from "@/context/AppContext";
 import { DEFAULT_GEO_SETTINGS, type AppData } from "@/lib/dataStore";
@@ -69,9 +69,9 @@ interface DaySpec {
   visKm: number;
 }
 
-function payloadFor(spec: DaySpec[], daysCount = 7) {
+function payloadFor(spec: DaySpec[], daysCount = 7, startDay = 13) {
   const dates = Array.from({ length: daysCount }, (_, i) => {
-    const d = new Date(Date.UTC(2026, 11, 13 + i));
+    const d = new Date(Date.UTC(2026, 11, startDay + i));
     return d.toISOString().slice(0, 10);
   });
   const pick = (i: number, key: keyof DaySpec) => spec[Math.min(i, spec.length - 1)]![key];
@@ -94,7 +94,7 @@ function payloadFor(spec: DaySpec[], daysCount = 7) {
       temperature_2m_min: dates.map((_, i) => pick(i, "tmin")),
       wind_speed_10m_max: dates.map((_, i) => pick(i, "wind")),
       wind_gusts_10m_max: dates.map((_, i) => pick(i, "gust")),
-      rain_sum: dates.map((_, i) => pick(i, "rain")),
+      precipitation_sum: dates.map((_, i) => pick(i, "rain")),
       precipitation_probability_max: dates.map(() => 5),
       sunrise: dates.map((d) => `${d}T07:23`),
       sunset: dates.map((d) => `${d}T17:05`),
@@ -135,6 +135,10 @@ let fetchUrls: string[] = [];
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // Pin "today" to 2026-12-13 in Africa/Tunis (11:00 UTC = 12:00 Tunis) so the
+  // date-alignment tests are deterministic on any run date.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-13T11:00:00Z"));
   localStorage.clear();
   fetchUrls = [];
   storeMocks.loadAppData.mockResolvedValue(makeData());
@@ -151,6 +155,10 @@ beforeEach(() => {
       return { ok: true, status: 200, json: async () => payload };
     }),
   );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("WeatherPage", () => {
@@ -216,6 +224,8 @@ describe("WeatherPage", () => {
     await renderWeather();
     expect(await screen.findByText("27°")).toBeTruthy();
     expect(screen.getByText(new RegExp(t("ar", "weatherCachedNote")))).toBeTruthy();
+    // A fresh (<12h) cache shows no staleness warning.
+    expect(screen.queryByText(t("ar", "weatherStaleWarning"))).toBeNull();
   });
 
   it("editing a threshold in settings re-evaluates the verdict", async () => {
@@ -240,5 +250,75 @@ describe("WeatherPage", () => {
     await waitFor(() =>
       expect(screen.getByTestId("weather-verdict")).toHaveTextContent(t("ar", "weatherVerdictBad")),
     );
+  });
+
+  it("today/tomorrow align to the real Tunis date and past days are dropped", async () => {
+    // Payload starts yesterday (2026-12-12, 99°); today is the 13th (24°).
+    const specPast: DaySpec[] = [
+      { tmax: 99, tmin: 90, wind: 5, gust: 8, rain: 0, visKm: 20 },
+      { tmax: 24, tmin: 15, wind: 12.9, gust: 20, rain: 0, visKm: 20 },
+      { tmax: 19, tmin: 12, wind: 15, gust: 25, rain: 0.5, visKm: 18 },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => payloadFor(specPast, 7, 12) })),
+    );
+    await renderWeather();
+    expect(await screen.findByText("24°")).toBeTruthy();
+    expect(screen.queryByText("99°")).toBeNull();
+    fireEvent.click(screen.getByText(t("ar", "weatherTomorrow")));
+    expect(await screen.findByText("19°")).toBeTruthy();
+  });
+
+  it("shows no data (never good) when today's date is missing from the forecast", async () => {
+    // Payload starts tomorrow (2026-12-14); today (13th) is absent.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => payloadFor(tunisSpec, 7, 14),
+      })),
+    );
+    await renderWeather();
+    expect(await screen.findByText(t("ar", "weatherNoData"))).toBeTruthy();
+    expect(screen.getByTestId("weather-verdict")).toHaveTextContent(
+      t("ar", "weatherVerdictUnknown"),
+    );
+    expect(screen.queryByText("24°")).toBeNull();
+  });
+
+  it("warns clearly when cached data is older than 12 hours", async () => {
+    const cachedDay: DayForecast = {
+      date: "2026-12-13",
+      tempMaxC: 27,
+      tempMinC: 18,
+      windMaxKmh: 10,
+      gustMaxKmh: 14,
+      rainMm: 0,
+      rainProbabilityPct: 0,
+      visibilityMinKm: 25,
+      cloudCoverPct: 20,
+      sunrise: "2026-12-13T07:23",
+      sunset: "2026-12-13T17:05",
+      sunshineDurationSec: 27000,
+    };
+    localStorage.setItem(
+      "tiu-weather-cache-v2",
+      JSON.stringify({
+        byGovernorate: {
+          "gov-tunis": { fetchedAt: Date.now() - 13 * 60 * 60 * 1000, days: [cachedDay] },
+        },
+      }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network down");
+      }),
+    );
+    await renderWeather();
+    expect(await screen.findByText("27°")).toBeTruthy();
+    expect(screen.getByText(t("ar", "weatherStaleWarning"))).toBeTruthy();
   });
 });
