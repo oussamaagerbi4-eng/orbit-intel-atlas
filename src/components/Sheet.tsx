@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useAppOptional } from "@/context/AppContext";
 import { t, type Lang } from "@/lib/i18n";
@@ -59,7 +60,10 @@ export function Sheet({
   }, [open, onClose]);
 
   if (!visible) return null;
-  return (
+  // Portal to <body>: ancestors with backdrop-filter (e.g. the glass Shell
+  // header) would otherwise become the containing block for `fixed` and clip
+  // the sheet. dir/lang/theme live on <html>, so they still apply.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/50 backdrop-blur-xs"
       onMouseDown={(e) => {
@@ -86,6 +90,7 @@ export function Sheet({
         </div>
         <div className="p-4 sm:p-5">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
