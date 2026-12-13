@@ -69,6 +69,19 @@ interface DaySpec {
   visKm: number;
 }
 
+function fmtMediumFor(key: string) {
+  return new Intl.DateTimeFormat("ar-TN", {
+    dateStyle: "medium",
+    timeZone: "Africa/Tunis",
+  }).format(new Date(`${key}T12:00:00+01:00`));
+}
+
+/** Opens the custom date sheet and taps the given calendar day. */
+async function pickDateViaSheet(key: string) {
+  fireEvent.click(screen.getByLabelText(t("ar", "weatherPickDate")));
+  fireEvent.click(await screen.findByRole("button", { name: fmtMediumFor(key) }));
+}
+
 function fmtDateFor(key: string) {
   return new Intl.DateTimeFormat("ar-TN", {
     weekday: "short",
@@ -199,9 +212,11 @@ describe("WeatherPage", () => {
   it("governorate selector refetches for the chosen governorate", async () => {
     await renderWeather();
     await expectTempMax("24°");
-    fireEvent.change(screen.getByLabelText(t("ar", "weatherGovernorate")), {
-      target: { value: "gov-sfax" },
+    fireEvent.click(screen.getByLabelText(t("ar", "weatherGovernorate")));
+    fireEvent.change(await screen.findByLabelText(t("ar", "searchPlaceholder")), {
+      target: { value: "صفاقس" },
     });
+    fireEvent.click(await screen.findByRole("option", { name: "صفاقس" }));
     await expectTempMax("30°");
     expect(fetchUrls.some((u) => u.includes("latitude=34.7406"))).toBe(true);
   });
@@ -356,17 +371,24 @@ describe("WeatherPage", () => {
     await renderWeather();
     await expectTempMax("24°");
 
-    const picker = screen.getByLabelText(t("ar", "weatherPickDate")) as HTMLInputElement;
-    expect(picker.type).toBe("date");
-    expect(picker.min).toBe("2026-12-13");
-    expect(picker.max).toBe("2026-12-28");
-    expect(picker.value).toBe("2026-12-13");
+    const picker = screen.getByLabelText(t("ar", "weatherPickDate"));
+    expect(picker).toHaveTextContent(fmtMediumFor("2026-12-13"));
     // Horizontal strip offers all 16 horizon days.
     expect(document.querySelectorAll("[data-date]").length).toBe(16);
 
-    fireEvent.change(picker, { target: { value: "2026-12-16" } });
+    // The sheet calendar bounds selection to today…today+15.
+    fireEvent.click(picker);
+    expect(await screen.findByRole("button", { name: fmtMediumFor("2026-12-12") })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    expect(screen.getByRole("button", { name: fmtMediumFor("2026-12-29") })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    fireEvent.click(screen.getByRole("button", { name: fmtMediumFor("2026-12-16") }));
     await expectTempMax("26°");
-    expect(picker.value).toBe("2026-12-16");
+    await waitFor(() => expect(picker).toHaveTextContent(fmtMediumFor("2026-12-16")));
     expect(screen.getByRole("button", { name: fmtDateFor("2026-12-16") })).toHaveAttribute(
       "aria-pressed",
       "true",
@@ -375,7 +397,7 @@ describe("WeatherPage", () => {
     // Strip click moves the picker too.
     fireEvent.click(screen.getByRole("button", { name: fmtDateFor("2026-12-15") }));
     await expectTempMax("21°");
-    expect(picker.value).toBe("2026-12-15");
+    await waitFor(() => expect(picker).toHaveTextContent(fmtMediumFor("2026-12-15")));
   });
 
   it("7-day overview starts from the chosen date", async () => {
@@ -386,9 +408,7 @@ describe("WeatherPage", () => {
     await renderWeather();
     await expectTempMax("24°");
 
-    fireEvent.change(screen.getByLabelText(t("ar", "weatherPickDate")), {
-      target: { value: "2026-12-15" },
-    });
+    await pickDateViaSheet("2026-12-15");
     await expectTempMax("21°");
 
     const rows = screen.getAllByText(/°–\d+°/);
@@ -401,9 +421,7 @@ describe("WeatherPage", () => {
     await renderWeather();
     await expectTempMax("24°");
 
-    fireEvent.change(screen.getByLabelText(t("ar", "weatherPickDate")), {
-      target: { value: "2026-12-28" },
-    });
+    await pickDateViaSheet("2026-12-28");
     expect((await screen.findAllByText(t("ar", "weatherNoData"))).length).toBeGreaterThan(0);
     expect(screen.getByTestId("weather-verdict")).toHaveTextContent(
       t("ar", "weatherVerdictUnknown"),

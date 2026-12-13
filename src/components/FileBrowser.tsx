@@ -37,6 +37,7 @@ import { uid, type Folder as FolderType } from '@/lib/dataStore';
 import { FileTypeIcon } from '@/components/FileTypeIcon';
 import { EmptyState } from '@/components/EmptyState';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { CustomSelect } from '@/components/CustomSelect';
 import { Modal } from '@/components/Modal';
 import {
   DropdownMenu,
@@ -71,6 +72,7 @@ export function FileBrowser({
   const [favOnly, setFavOnly] = useState(false);
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [deleteTarget, setDeleteTarget] = useState<StoredFile | null>(null);
+  const [folderDeleteTarget, setFolderDeleteTarget] = useState<{ id: string; parentId: string | null } | null>(null);
   const [previewTarget, setPreviewTarget] = useState<StoredFile | null>(null);
   const [renameTarget, setRenameTarget] = useState<StoredFile | null>(null);
   const [renameValue, setRenameValue] = useState('');
@@ -171,9 +173,15 @@ export function FileBrowser({
     setNotesTarget(null);
   }
 
-  async function deleteFolder(f: { id: string; parentId: string | null }) {
+  function deleteFolder(f: { id: string; parentId: string | null }) {
+    setFolderDeleteTarget(f);
+  }
+
+  async function confirmDeleteFolder() {
+    const f = folderDeleteTarget;
+    if (!f) return;
+    setFolderDeleteTarget(null);
     try {
-      if (!window.confirm(t(lang, 'deleteFolderConfirm'))) return;
       // Move direct files to the parent folder FIRST and only proceed when
       // that write is confirmed in IndexedDB: a folder left behind empty is
       // consistent, a deleted folder with stranded contents is not. No file
@@ -280,16 +288,17 @@ export function FileBrowser({
             className="w-full glass rounded-xl py-2.5 ps-9 pe-3 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
           />
         </div>
-        <select
+        <CustomSelect
           value={sortKey}
-          onChange={(e) => setSortKey(e.target.value as SortKey)}
-          aria-label={t(lang, 'sort')}
-          className="glass rounded-xl px-3 py-2.5 text-sm cursor-pointer bg-transparent"
-        >
-          <option value="date">{t(lang, 'sortDate')}</option>
-          <option value="name">{t(lang, 'sortName')}</option>
-          <option value="size">{t(lang, 'sortSize')}</option>
-        </select>
+          onChange={(v) => setSortKey(v as SortKey)}
+          ariaLabel={t(lang, 'sort')}
+          options={[
+            { value: 'date', label: t(lang, 'sortDate') },
+            { value: 'name', label: t(lang, 'sortName') },
+            { value: 'size', label: t(lang, 'sortSize') },
+          ]}
+          className="glass rounded-xl px-3 py-2.5 text-sm cursor-pointer bg-transparent flex items-center gap-2 shrink-0"
+        />
         <button
           onClick={() => setFavOnly(!favOnly)}
           className={`p-2.5 rounded-xl glass transition-all ${favOnly ? 'text-amber-400 border-amber-400/40' : ''}`}
@@ -564,6 +573,14 @@ export function FileBrowser({
         message={`${t(lang, 'confirmDeleteMsg')} — ${deleteTarget?.name || ''}`}
         onConfirm={() => void handleDelete()}
         onCancel={() => setDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={!!folderDeleteTarget}
+        title={t(lang, 'confirmDelete')}
+        message={t(lang, 'deleteFolderConfirm')}
+        onConfirm={() => void confirmDeleteFolder()}
+        onCancel={() => setFolderDeleteTarget(null)}
       />
 
     </div>

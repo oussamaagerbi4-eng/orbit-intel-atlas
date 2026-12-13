@@ -97,6 +97,7 @@ import {
 } from "@/lib/dataStore";
 import { ElevationProfile } from "@/components/ElevationProfile";
 import { MeasurementUnitSettings } from "@/components/MeasurementUnitSettings";
+import { CustomSelect } from "@/components/CustomSelect";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { TranslationKey } from "@/lib/i18n";
 
@@ -1911,11 +1912,11 @@ export function Geo3DPage() {
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs text-surface-400">
             {t(lang, "geoCategory")}
-            <select
-              className={`${fieldCls} mt-1`}
+            <CustomSelect
+              className={`${fieldCls} mt-1 flex items-center justify-between gap-2 cursor-pointer`}
               value={it.category ?? "general"}
-              onChange={(e) => {
-                const c = e.target.value as GeoCategory;
+              onChange={(v) => {
+                const c = v as GeoCategory;
                 patchItem(
                   selected,
                   selected.kind === "marker"
@@ -1927,28 +1928,22 @@ export function Geo3DPage() {
                     : { category: c },
                 );
               }}
-            >
-              {GEO_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {t(lang, catKey(c))}
-                </option>
-              ))}
-            </select>
+              ariaLabel={t(lang, "geoCategory")}
+              options={GEO_CATEGORIES.map((c) => ({ value: c, label: t(lang, catKey(c)) }))}
+            />
           </label>
           <label className="text-xs text-surface-400">
             {t(lang, "g3Folder")}
-            <select
-              className={`${fieldCls} mt-1`}
+            <CustomSelect
+              className={`${fieldCls} mt-1 flex items-center justify-between gap-2 cursor-pointer`}
               value={it.folderId ?? ""}
-              onChange={(e) => patchItem(selected, { folderId: e.target.value || undefined })}
-            >
-              <option value="">{t(lang, "g3NoFolder")}</option>
-              {folders.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.name}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => patchItem(selected, { folderId: v || undefined })}
+              ariaLabel={t(lang, "g3Folder")}
+              options={[
+                { value: "", label: t(lang, "g3NoFolder") },
+                ...folders.map((f) => ({ value: f.id, label: f.name })),
+              ]}
+            />
           </label>
         </div>
         <ColorRow

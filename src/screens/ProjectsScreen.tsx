@@ -24,6 +24,8 @@ import { Modal } from '@/components/Modal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { importFile, downloadStoredFile, formatBytes } from '@/lib/fileService';
 import { FileTypeIcon } from '@/components/FileTypeIcon';
+import { CustomSelect } from '@/components/CustomSelect';
+import { DatePickerSheet } from '@/components/DatePickerSheet';
 
 const STATUS_KEYS: Record<ProjectStatus, TranslationKey> = {
   planning: 'planning',
@@ -142,19 +144,19 @@ export function ProjectsPage() {
             className="w-full glass rounded-xl py-2.5 ps-9 pe-3 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
           />
         </div>
-        <select
+        <CustomSelect
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-          className="glass rounded-xl px-3 py-2.5 text-sm cursor-pointer bg-transparent"
-          aria-label={t(lang, 'status')}
-        >
-          <option value="all">{t(lang, 'all')}</option>
-          {(Object.keys(STATUS_KEYS) as ProjectStatus[]).map((s) => (
-            <option key={s} value={s}>
-              {t(lang, STATUS_KEYS[s])}
-            </option>
-          ))}
-        </select>
+          onChange={(v) => setStatusFilter(v as typeof statusFilter)}
+          ariaLabel={t(lang, 'status')}
+          options={[
+            { value: 'all', label: t(lang, 'all') },
+            ...(Object.keys(STATUS_KEYS) as ProjectStatus[]).map((s) => ({
+              value: s,
+              label: t(lang, STATUS_KEYS[s]),
+            })),
+          ]}
+          className="glass rounded-xl px-3 py-2.5 text-sm cursor-pointer bg-transparent flex items-center gap-2 shrink-0"
+        />
       </div>
 
       {projects.length === 0 ? (
@@ -527,48 +529,46 @@ function ProjectEditor({
         <div className="grid grid-cols-2 gap-3">
           <label className="space-y-1">
             <span className="text-xs text-surface-400">{t(lang, 'status')}</span>
-            <select
+            <CustomSelect
               value={form.status}
-              onChange={(e) => setForm({ ...form, status: e.target.value as ProjectStatus })}
-              className="w-full glass rounded-xl px-3 py-2 text-sm bg-transparent"
-            >
-              {(Object.keys(STATUS_KEYS) as ProjectStatus[]).map((s) => (
-                <option key={s} value={s}>
-                  {t(lang, STATUS_KEYS[s])}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setForm({ ...form, status: v as ProjectStatus })}
+              ariaLabel={t(lang, 'status')}
+              options={(Object.keys(STATUS_KEYS) as ProjectStatus[]).map((s) => ({
+                value: s,
+                label: t(lang, STATUS_KEYS[s]),
+              }))}
+              className="w-full glass rounded-xl px-3 py-2 text-sm bg-transparent flex items-center justify-between gap-2 cursor-pointer"
+            />
           </label>
           <label className="space-y-1">
             <span className="text-xs text-surface-400">{t(lang, 'priority')}</span>
-            <select
+            <CustomSelect
               value={form.priority}
-              onChange={(e) => setForm({ ...form, priority: e.target.value as ProjectPriority })}
-              className="w-full glass rounded-xl px-3 py-2 text-sm bg-transparent"
-            >
-              {(Object.keys(PRIORITY_KEYS) as ProjectPriority[]).map((p) => (
-                <option key={p} value={p}>
-                  {t(lang, PRIORITY_KEYS[p])}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setForm({ ...form, priority: v as ProjectPriority })}
+              ariaLabel={t(lang, 'priority')}
+              options={(Object.keys(PRIORITY_KEYS) as ProjectPriority[]).map((p) => ({
+                value: p,
+                label: t(lang, PRIORITY_KEYS[p]),
+              }))}
+              className="w-full glass rounded-xl px-3 py-2 text-sm bg-transparent flex items-center justify-between gap-2 cursor-pointer"
+            />
           </label>
           <label className="space-y-1">
             <span className="text-xs text-surface-400">{t(lang, 'startDate')}</span>
-            <input
-              type="date"
+            <DatePickerSheet
               value={form.startDate}
-              onChange={(e) => setForm({ ...form, startDate: e.target.value })}
-              className="w-full glass rounded-xl px-3 py-2 text-sm bg-transparent"
+              onChange={(v) => setForm({ ...form, startDate: v })}
+              ariaLabel={t(lang, 'startDate')}
+              className="w-full glass rounded-xl px-3 py-2 text-sm bg-transparent flex items-center justify-between gap-2 cursor-pointer"
             />
           </label>
           <label className="space-y-1">
             <span className="text-xs text-surface-400">{t(lang, 'dueDate')}</span>
-            <input
-              type="date"
+            <DatePickerSheet
               value={form.dueDate}
-              onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
-              className="w-full glass rounded-xl px-3 py-2 text-sm bg-transparent"
+              onChange={(v) => setForm({ ...form, dueDate: v })}
+              ariaLabel={t(lang, 'dueDate')}
+              className="w-full glass rounded-xl px-3 py-2 text-sm bg-transparent flex items-center justify-between gap-2 cursor-pointer"
             />
           </label>
           <label className="space-y-1 col-span-2">

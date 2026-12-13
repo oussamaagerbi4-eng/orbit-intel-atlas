@@ -36,6 +36,7 @@ import {
   type FileIntegrityReport,
 } from '@/lib/fileService';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { CustomSelect } from '@/components/CustomSelect';
 import type { Lang } from '@/lib/i18n';
 
 export function SettingsPage() {
@@ -191,14 +192,16 @@ export function SettingsPage() {
             <Globe size={16} className="text-accent-500" />
             {t(lang, 'language')}
           </span>
-          <select
+          <CustomSelect
             value={lang}
-            onChange={(e) => setLanguage(e.target.value as Lang)}
-            className="glass rounded-xl px-3 py-2 text-sm bg-transparent cursor-pointer"
-          >
-            <option value="ar">العربية</option>
-            <option value="fr">Français</option>
-          </select>
+            onChange={(v) => setLanguage(v as Lang)}
+            ariaLabel={t(lang, 'language')}
+            options={[
+              { value: 'ar', label: 'العربية' },
+              { value: 'fr', label: 'Français' },
+            ]}
+            className="glass rounded-xl px-3 py-2 text-sm bg-transparent cursor-pointer flex items-center gap-2 shrink-0"
+          />
         </div>
       </section>
 
