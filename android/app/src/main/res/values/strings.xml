@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">TIU</string>
+    <string name="title_activity_main">TIU</string>
+    <string name="package_name">com.tiu.intel</string>
+    <string name="custom_url_scheme">com.tiu.intel</string>
+</resources>

@@ -7,6 +7,7 @@ import {
   putFilesAndDataBulk,
 } from './fileStore';
 import { mimeFor, type StoredFile } from './fileService';
+import { downloadBlob as downloadBlobEverywhere } from './nativeSave';
 
 export interface BackupFileEntry {
   id: string;
@@ -287,15 +288,7 @@ export function base64ToBlob(base64: string, type = 'application/octet-stream'):
   return new Blob([base64ToBytes(base64)], { type });
 }
 
-export function downloadBlob(blob: Blob, name: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  // Revoking synchronously can cancel the download in some browsers,
-  // especially for large backups — defer it.
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+/** Saves via the Android share sheet in the APK, anchor download on web. */
+export function downloadBlob(blob: Blob, name: string): Promise<void> {
+  return downloadBlobEverywhere(blob, name);
 }

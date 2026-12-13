@@ -543,13 +543,8 @@ export async function canvasToPdfBlob(canvas: HTMLCanvasElement): Promise<Blob> 
   return doc.output("blob");
 }
 
-export function downloadBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+/** Saves via the Android share sheet in the APK, anchor download on web. */
+export async function downloadBlob(blob: Blob, filename: string): Promise<void> {
+  const { downloadBlob: saveEverywhere } = await import("./nativeSave");
+  await saveEverywhere(blob, filename);
 }
