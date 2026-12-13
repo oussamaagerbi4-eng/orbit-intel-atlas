@@ -5,13 +5,17 @@ import {
   GOVERNORATES,
   WEATHER_CACHE_KEY,
   WEATHER_CACHE_MAX_AGE_MS,
+  WEATHER_FORECAST_DAYS,
   addDaysToKey,
   buildOpenMeteoUrl,
+  clampDateKey,
+  dateKeysRange,
   evaluateWeather,
   forecastForDate,
   getCachedForecast,
   getMoonInfo,
   isForecastStale,
+  isValidDateKey,
   parseOpenMeteoForecast,
   putCachedForecast,
   sanitizeThresholds,
@@ -80,7 +84,8 @@ describe("Open-Meteo URL and parsing", () => {
     expect(url).toContain("visibility");
     expect(url).toContain("cloud_cover");
     expect(url).toContain("Africa%2FTunis");
-    expect(url).toContain("forecast_days=7");
+    expect(url).toContain("forecast_days=16");
+    expect(WEATHER_FORECAST_DAYS).toBe(16);
   });
 
   it("parses daily values and converts hourly visibility (m→km, daily min) and cloud cover (daily mean)", () => {
@@ -232,10 +237,10 @@ describe("cache staleness and v1 invalidation", () => {
     expect(isForecastStale(now - WEATHER_CACHE_MAX_AGE_MS - 1, now)).toBe(true);
   });
 
-  it("ignores the old v1 cache and writes only under the v2 key", () => {
+  it("ignores the old v2 (7-day) cache and writes only under the v3 key", () => {
     localStorage.clear();
     localStorage.setItem(
-      "tiu-weather-cache-v1",
+      "tiu-weather-cache-v2",
       JSON.stringify({
         byGovernorate: {
           "gov-tunis": { fetchedAt: 1, days: [benignDay({ tempMaxC: 99 })] },
@@ -246,7 +251,37 @@ describe("cache staleness and v1 invalidation", () => {
 
     putCachedForecast("gov-tunis", [benignDay({ tempMaxC: 24 })]);
     expect(getCachedForecast("gov-tunis")?.days[0]?.tempMaxC).toBe(24);
-    expect(WEATHER_CACHE_KEY).toBe("tiu-weather-cache-v2");
+    expect(WEATHER_CACHE_KEY).toBe("tiu-weather-cache-v3");
     expect(localStorage.getItem(WEATHER_CACHE_KEY)).toContain("gov-tunis");
+  });
+});
+
+describe("date picker range (today … today+15)", () => {
+  it("clampDateKey keeps in-range dates and clamps past/future/invalid ones", () => {
+    const today = "2026-12-13";
+    const max = "2026-12-28"; // today + 15 (16 forecast days including today)
+    expect(addDaysToKey(today, WEATHER_FORECAST_DAYS - 1)).toBe(max);
+    expect(clampDateKey("2026-12-20", today)).toBe("2026-12-20");
+    expect(clampDateKey("2026-12-12", today)).toBe(today);
+    expect(clampDateKey("2027-01-05", today)).toBe(max);
+    expect(clampDateKey("not-a-date", today)).toBe(today);
+    expect(clampDateKey("", today)).toBe(today);
+  });
+
+  it("isValidDateKey rejects malformed and impossible calendar dates", () => {
+    expect(isValidDateKey("2026-12-13")).toBe(true);
+    expect(isValidDateKey("2026-02-30")).toBe(false);
+    expect(isValidDateKey("2026-13-01")).toBe(false);
+    expect(isValidDateKey("13/12/2026")).toBe(false);
+  });
+
+  it("dateKeysRange builds consecutive keys across month boundaries", () => {
+    expect(dateKeysRange("2026-12-30", 4)).toEqual([
+      "2026-12-30",
+      "2026-12-31",
+      "2027-01-01",
+      "2027-01-02",
+    ]);
+    expect(dateKeysRange("2026-12-13", WEATHER_FORECAST_DAYS)).toHaveLength(16);
   });
 });

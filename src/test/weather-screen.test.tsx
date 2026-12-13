@@ -69,6 +69,15 @@ interface DaySpec {
   visKm: number;
 }
 
+function fmtDateFor(key: string) {
+  return new Intl.DateTimeFormat("ar-TN", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "Africa/Tunis",
+  }).format(new Date(`${key}T12:00:00+01:00`));
+}
+
 function payloadFor(spec: DaySpec[], daysCount = 7, startDay = 13) {
   const dates = Array.from({ length: daysCount }, (_, i) => {
     const d = new Date(Date.UTC(2026, 11, startDay + i));
@@ -120,6 +129,14 @@ function Probe() {
   return <span data-testid="ready">{String(ctx.ready)}</span>;
 }
 
+/** Asserts the detail card for daily maximum temperature shows the given value. */
+async function expectTempMax(txt: string) {
+  await waitFor(() => {
+    const label = screen.queryByText(t("ar", "weatherTempMax"));
+    expect(label?.closest("div")?.parentElement).toHaveTextContent(txt);
+  });
+}
+
 async function renderWeather() {
   const utils = render(
     <AppProvider>
@@ -164,39 +181,39 @@ afterEach(() => {
 describe("WeatherPage", () => {
   it("loads today's forecast for Tunis with verdict, details and moon", async () => {
     await renderWeather();
-    expect(await screen.findByText("24°")).toBeTruthy();
+    await expectTempMax("24°");
     expect(screen.getByTestId("weather-verdict")).toHaveTextContent(t("ar", "weatherVerdictGood"));
     expect(screen.getAllByText(/km\/h/).length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText(t("ar", "weatherMoon"))).toBeTruthy();
     expect(fetchUrls[0]).toContain("latitude=36.8065");
+    expect(fetchUrls[0]).toContain("forecast_days=16");
   });
 
-  it("tomorrow button switches to the second forecast day", async () => {
+  it("day strip button for tomorrow switches to the second forecast day", async () => {
     await renderWeather();
-    expect(await screen.findByText("24°")).toBeTruthy();
-    fireEvent.click(screen.getByText(t("ar", "weatherTomorrow")));
-    expect(await screen.findByText("19°")).toBeTruthy();
+    await expectTempMax("24°");
+    fireEvent.click(screen.getByRole("button", { name: fmtDateFor("2026-12-14") }));
+    await expectTempMax("19°");
   });
 
   it("governorate selector refetches for the chosen governorate", async () => {
     await renderWeather();
-    expect(await screen.findByText("24°")).toBeTruthy();
+    await expectTempMax("24°");
     fireEvent.change(screen.getByLabelText(t("ar", "weatherGovernorate")), {
       target: { value: "gov-sfax" },
     });
-    expect(await screen.findByText("30°")).toBeTruthy();
+    await expectTempMax("30°");
     expect(fetchUrls.some((u) => u.includes("latitude=34.7406"))).toBe(true);
   });
 
-  it("7-days mode lists seven day rows that can be selected", async () => {
+  it("7-day overview lists seven day rows that can be selected", async () => {
     await renderWeather();
-    expect(await screen.findByText("24°")).toBeTruthy();
-    fireEvent.click(screen.getByText(t("ar", "weatherWeek")));
+    await expectTempMax("24°");
     const rows = await screen.findAllByText(/°–\d+°/);
     expect(rows.length).toBeGreaterThanOrEqual(7);
     fireEvent.click(rows[1]!);
     // Day 2 detail (19°) becomes the selected day's headline values.
-    expect(await screen.findByText("19°")).toBeTruthy();
+    await expectTempMax("19°");
   });
 
   it("offline with a cached forecast shows cached data with its fetch date note", async () => {
@@ -222,7 +239,7 @@ describe("WeatherPage", () => {
       }),
     );
     await renderWeather();
-    expect(await screen.findByText("27°")).toBeTruthy();
+    await expectTempMax("27°");
     expect(screen.getByText(new RegExp(t("ar", "weatherCachedNote")))).toBeTruthy();
     // A fresh (<12h) cache shows no staleness warning.
     expect(screen.queryByText(t("ar", "weatherStaleWarning"))).toBeNull();
@@ -230,7 +247,7 @@ describe("WeatherPage", () => {
 
   it("editing a threshold in settings re-evaluates the verdict", async () => {
     await renderWeather();
-    expect(await screen.findByText("24°")).toBeTruthy();
+    await expectTempMax("24°");
     expect(screen.getByTestId("weather-verdict")).toHaveTextContent(t("ar", "weatherVerdictGood"));
 
     fireEvent.click(screen.getByText(t("ar", "weatherThresholds")));
@@ -264,10 +281,12 @@ describe("WeatherPage", () => {
       vi.fn(async () => ({ ok: true, status: 200, json: async () => payloadFor(specPast, 7, 12) })),
     );
     await renderWeather();
-    expect(await screen.findByText("24°")).toBeTruthy();
+    await expectTempMax("24°");
     expect(screen.queryByText("99°")).toBeNull();
-    fireEvent.click(screen.getByText(t("ar", "weatherTomorrow")));
-    expect(await screen.findByText("19°")).toBeTruthy();
+    // The past day is not offered in the strip at all.
+    expect(screen.queryByRole("button", { name: fmtDateFor("2026-12-12") })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: fmtDateFor("2026-12-14") }));
+    await expectTempMax("19°");
   });
 
   it("shows no data (never good) when today's date is missing from the forecast", async () => {
@@ -281,11 +300,11 @@ describe("WeatherPage", () => {
       })),
     );
     await renderWeather();
-    expect(await screen.findByText(t("ar", "weatherNoData"))).toBeTruthy();
+    expect((await screen.findAllByText(t("ar", "weatherNoData"))).length).toBeGreaterThan(0);
     expect(screen.getByTestId("weather-verdict")).toHaveTextContent(
       t("ar", "weatherVerdictUnknown"),
     );
-    expect(screen.queryByText("24°")).toBeNull();
+    await expectTempMax("—");
   });
 
   it("warns clearly when cached data is older than 12 hours", async () => {
@@ -304,7 +323,7 @@ describe("WeatherPage", () => {
       sunshineDurationSec: 27000,
     };
     localStorage.setItem(
-      "tiu-weather-cache-v2",
+      "tiu-weather-cache-v3",
       JSON.stringify({
         byGovernorate: {
           "gov-tunis": { fetchedAt: Date.now() - 13 * 60 * 60 * 1000, days: [cachedDay] },
@@ -318,7 +337,79 @@ describe("WeatherPage", () => {
       }),
     );
     await renderWeather();
-    expect(await screen.findByText("27°")).toBeTruthy();
+    await expectTempMax("27°");
     expect(screen.getByText(t("ar", "weatherStaleWarning"))).toBeTruthy();
+  });
+
+  const spec16: DaySpec[] = [
+    { tmax: 24, tmin: 15, wind: 12.9, gust: 20, rain: 0, visKm: 20 },
+    { tmax: 19, tmin: 12, wind: 15, gust: 25, rain: 0.5, visKm: 18 },
+    { tmax: 21, tmin: 13, wind: 10, gust: 16, rain: 0, visKm: 22 },
+    { tmax: 26, tmin: 17, wind: 8, gust: 12, rain: 0, visKm: 25 },
+  ];
+
+  it("date picker spans today…+15 days and selecting a date syncs strip and details", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => payloadFor(spec16, 16, 13) })),
+    );
+    await renderWeather();
+    await expectTempMax("24°");
+
+    const picker = screen.getByLabelText(t("ar", "weatherPickDate")) as HTMLInputElement;
+    expect(picker.type).toBe("date");
+    expect(picker.min).toBe("2026-12-13");
+    expect(picker.max).toBe("2026-12-28");
+    expect(picker.value).toBe("2026-12-13");
+    // Horizontal strip offers all 16 horizon days.
+    expect(document.querySelectorAll("[data-date]").length).toBe(16);
+
+    fireEvent.change(picker, { target: { value: "2026-12-16" } });
+    await expectTempMax("26°");
+    expect(picker.value).toBe("2026-12-16");
+    expect(screen.getByRole("button", { name: fmtDateFor("2026-12-16") })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    // Strip click moves the picker too.
+    fireEvent.click(screen.getByRole("button", { name: fmtDateFor("2026-12-15") }));
+    await expectTempMax("21°");
+    expect(picker.value).toBe("2026-12-15");
+  });
+
+  it("7-day overview starts from the chosen date", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => payloadFor(spec16, 16, 13) })),
+    );
+    await renderWeather();
+    await expectTempMax("24°");
+
+    fireEvent.change(screen.getByLabelText(t("ar", "weatherPickDate")), {
+      target: { value: "2026-12-15" },
+    });
+    await expectTempMax("21°");
+
+    const rows = screen.getAllByText(/°–\d+°/);
+    expect(rows.length).toBeGreaterThanOrEqual(7);
+    expect(rows[0]!.closest("button")).toHaveTextContent(fmtDateFor("2026-12-15"));
+  });
+
+  it("choosing a date beyond the returned forecast shows no data, never good", async () => {
+    // Default mock returns 7 days (13th–19th); the 28th is picker-reachable but absent.
+    await renderWeather();
+    await expectTempMax("24°");
+
+    fireEvent.change(screen.getByLabelText(t("ar", "weatherPickDate")), {
+      target: { value: "2026-12-28" },
+    });
+    expect((await screen.findAllByText(t("ar", "weatherNoData"))).length).toBeGreaterThan(0);
+    expect(screen.getByTestId("weather-verdict")).toHaveTextContent(
+      t("ar", "weatherVerdictUnknown"),
+    );
+    expect(screen.getByTestId("weather-verdict")).not.toHaveTextContent(
+      t("ar", "weatherVerdictGood"),
+    );
   });
 });

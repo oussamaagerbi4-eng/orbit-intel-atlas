@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Cloud,
   CloudRain,
@@ -18,7 +18,10 @@ import { t, type TranslationKey } from "@/lib/i18n";
 import {
   DEFAULT_WEATHER_THRESHOLDS,
   GOVERNORATES,
+  WEATHER_FORECAST_DAYS,
   addDaysToKey,
+  clampDateKey,
+  dateKeysRange,
   evaluateWeather,
   fetchGovernorateWeather,
   forecastForDate,
@@ -28,15 +31,12 @@ import {
   putCachedForecast,
   sanitizeThresholds,
   tunisTodayKey,
-  upcomingDays,
   type DayForecast,
   type MoonPhaseKey,
   type WeatherReasonKey,
   type WeatherThresholds,
   type WeatherVerdictLevel,
 } from "@/lib/weather";
-
-type Mode = "today" | "tomorrow" | "week";
 
 const fieldCls =
   "w-full glass rounded-xl px-3 py-2 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40";
@@ -104,8 +104,8 @@ export function WeatherPage() {
   const thresholds = sanitizeThresholds(data.weatherThresholds);
 
   const [govId, setGovId] = useState(GOVERNORATES[0]!.id);
-  const [mode, setMode] = useState<Mode>("today");
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedDateKey, setSelectedDateKey] = useState(() => tunisTodayKey());
+  const stripRef = useRef<HTMLDivElement>(null);
   const [days, setDays] = useState<DayForecast[] | null>(
     () => getCachedForecast(GOVERNORATES[0]!.id)?.days ?? null,
   );
@@ -152,24 +152,30 @@ export function WeatherPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [govId]);
 
-  // Today/Tomorrow are anchored to the real Africa/Tunis calendar date, never
-  // to the first entry of a (possibly stale) cached list. Past days are dropped.
+  // The chosen date is anchored to the real Africa/Tunis calendar, clamped
+  // into [today, today + WEATHER_FORECAST_DAYS - 1]; past days are unreachable.
   const todayKey = tunisTodayKey();
-  const upcoming = useMemo(() => (days ? upcomingDays(days, todayKey) : []), [days, todayKey]);
-  const selectedDay =
-    mode === "today"
-      ? forecastForDate(upcoming, todayKey)
-      : mode === "tomorrow"
-        ? forecastForDate(upcoming, addDaysToKey(todayKey, 1))
-        : (upcoming[Math.min(selectedIdx, upcoming.length - 1)] ?? null);
+  const maxDateKey = addDaysToKey(todayKey, WEATHER_FORECAST_DAYS - 1);
+  const effectiveDateKey = clampDateKey(selectedDateKey, todayKey);
+  const horizonKeys = dateKeysRange(todayKey, WEATHER_FORECAST_DAYS);
+  const outlookKeys = dateKeysRange(effectiveDateKey, 7);
+  const selectedDay = forecastForDate(days, effectiveDateKey);
+
+  // Keep the chosen day visible in the horizontal strip.
+  useEffect(() => {
+    const el = stripRef.current?.querySelector<HTMLElement>(`[data-date="${effectiveDateKey}"]`);
+    if (el && typeof el.scrollIntoView === "function") {
+      el.scrollIntoView({ inline: "center", block: "nearest" });
+    }
+  }, [effectiveDateKey]);
   const cacheTooOld = stale && fetchedAt !== null && isForecastStale(fetchedAt, Date.now());
   const verdict = useMemo(
     () => evaluateWeather(selectedDay, thresholds),
     [selectedDay, thresholds],
   );
   const moon = useMemo(
-    () => getMoonInfo(selectedDay?.date ?? todayKey, gov.lat, gov.lng),
-    [selectedDay?.date, todayKey, gov.lat, gov.lng],
+    () => getMoonInfo(selectedDay?.date ?? effectiveDateKey, gov.lat, gov.lng),
+    [selectedDay?.date, effectiveDateKey, gov.lat, gov.lng],
   );
 
   const fmtDate = (dateISO: string) =>
@@ -177,6 +183,18 @@ export function WeatherPage() {
       weekday: "short",
       day: "numeric",
       month: "short",
+      timeZone: "Africa/Tunis",
+    }).format(new Date(`${dateISO}T12:00:00+01:00`));
+
+  const fmtWeekday = (dateISO: string) =>
+    new Intl.DateTimeFormat(locale, {
+      weekday: "short",
+      timeZone: "Africa/Tunis",
+    }).format(new Date(`${dateISO}T12:00:00+01:00`));
+
+  const fmtDayNum = (dateISO: string) =>
+    new Intl.DateTimeFormat(locale, {
+      day: "numeric",
       timeZone: "Africa/Tunis",
     }).format(new Date(`${dateISO}T12:00:00+01:00`));
 
@@ -243,12 +261,6 @@ export function WeatherPage() {
     { icon: Sunset, labelKey: "weatherSunset", value: selectedDay?.sunset?.slice(11, 16) ?? "—" },
   ];
 
-  const modes: Array<{ id: Mode; labelKey: TranslationKey }> = [
-    { id: "today", labelKey: "weatherToday" },
-    { id: "tomorrow", labelKey: "weatherTomorrow" },
-    { id: "week", labelKey: "weatherWeek" },
-  ];
-
   function setThreshold(key: keyof WeatherThresholds, raw: string) {
     // Clearing the field must not persist 0 (Number("") === 0).
     if (raw.trim() === "") return;
@@ -268,10 +280,7 @@ export function WeatherPage() {
               aria-label={t(lang, "weatherGovernorate")}
               className={`${fieldCls} mt-1`}
               value={govId}
-              onChange={(e) => {
-                setGovId(e.target.value);
-                setSelectedIdx(0);
-              }}
+              onChange={(e) => setGovId(e.target.value)}
             >
               {GOVERNORATES.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -280,23 +289,46 @@ export function WeatherPage() {
               ))}
             </select>
           </label>
-          <div className="flex gap-1.5" role="group" aria-label={t(lang, "weatherWeek")}>
-            {modes.map(({ id, labelKey }) => (
+          <label className="text-xs text-surface-400 block">
+            {t(lang, "weatherPickDate")}
+            <input
+              type="date"
+              aria-label={t(lang, "weatherPickDate")}
+              className={`${fieldCls} mt-1`}
+              min={todayKey}
+              max={maxDateKey}
+              value={effectiveDateKey}
+              onChange={(e) => setSelectedDateKey(e.target.value)}
+            />
+          </label>
+        </div>
+        <div ref={stripRef} className="flex gap-2 overflow-x-auto pb-1" role="group">
+          {horizonKeys.map((key) => {
+            const d = forecastForDate(days, key);
+            const v = evaluateWeather(d, thresholds);
+            const active = key === effectiveDateKey;
+            return (
               <button
-                key={id}
-                onClick={() => setMode(id)}
-                aria-pressed={mode === id}
-                className={`${chipCls} ${mode === id ? activeChip : ""}`}
+                key={key}
+                data-date={key}
+                onClick={() => setSelectedDateKey(key)}
+                aria-pressed={active}
+                aria-label={fmtDate(key)}
+                className={`flex flex-col items-center gap-0.5 px-3 py-2 rounded-xl text-xs glass transition-colors shrink-0 min-w-[4.25rem] ${active ? activeChip : ""}`}
               >
-                {t(lang, labelKey)}
+                <span className="flex items-center gap-1 text-surface-400">
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${VERDICT_DOT[v.level]}`} />
+                  {fmtWeekday(key)}
+                </span>
+                <span className="text-base font-bold leading-tight">{fmtDayNum(key)}</span>
+                <span dir="ltr">{d ? `${fmtNum(d.tempMaxC)}°` : "—"}</span>
               </button>
-            ))}
-          </div>
+            );
+          })}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-surface-400">
           <span>
-            {lang === "ar" ? gov.nameAr : gov.nameFr}
-            {selectedDay ? ` · ${fmtDate(selectedDay.date)}` : ""}
+            {lang === "ar" ? gov.nameAr : gov.nameFr} · {fmtDate(effectiveDateKey)}
           </span>
           {loading && <Loader2 size={14} className="animate-spin" />}
           {fetchedAt !== null && (
@@ -359,10 +391,7 @@ export function WeatherPage() {
       )}
 
       {/* Selected-day detail (re-animates on governorate/day change; disabled under reduced-motion) */}
-      <div
-        key={`${gov.id}-${mode}-${selectedDay?.date ?? "none"}`}
-        className="animate-fade-up space-y-4"
-      >
+      <div key={`${gov.id}-${effectiveDateKey}`} className="animate-fade-up space-y-4">
         <section
           className={`rounded-2xl border p-4 flex flex-wrap items-center gap-3 ${VERDICT_BADGE[verdict.level]}`}
           data-testid="weather-verdict"
@@ -426,36 +455,43 @@ export function WeatherPage() {
         </section>
       </div>
 
-      {/* 7-day overview */}
-      {mode === "week" && upcoming.length > 0 && (
-        <section className="space-y-2 animate-fade-up" key={`week-${gov.id}`}>
-          {upcoming.map((d, i) => {
-            const v = evaluateWeather(d, thresholds);
-            return (
-              <button
-                key={d.date}
-                onClick={() => setSelectedIdx(i)}
-                aria-pressed={selectedDay?.date === d.date}
-                className={`w-full glass rounded-xl px-3 py-2.5 flex items-center gap-3 text-start text-xs ${selectedDay?.date === d.date ? activeChip : ""}`}
+      {/* 7-day overview starting from the chosen date */}
+      <section className="space-y-2" key={`week-${gov.id}-${effectiveDateKey}`}>
+        <h2 className="text-sm font-semibold">{t(lang, "weatherOutlook")}</h2>
+        {outlookKeys.map((key) => {
+          const d = forecastForDate(days, key);
+          const v = evaluateWeather(d, thresholds);
+          const active = key === effectiveDateKey;
+          return (
+            <button
+              key={key}
+              onClick={() => setSelectedDateKey(key)}
+              aria-pressed={active}
+              className={`w-full glass rounded-xl px-3 py-2.5 flex items-center gap-3 text-start text-xs ${active ? activeChip : ""}`}
+            >
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${VERDICT_DOT[v.level]}`} />
+              <span className="font-semibold min-w-0 flex-1 truncate">{fmtDate(key)}</span>
+              {d ? (
+                <>
+                  <span dir="ltr" className="shrink-0">
+                    {fmtNum(d.tempMinC)}°–{fmtNum(d.tempMaxC)}°
+                  </span>
+                  <span dir="ltr" className="shrink-0 text-surface-400">
+                    {fmtNum(d.windMaxKmh)}km/h · {fmtNum(d.rainMm, 1)}mm
+                  </span>
+                </>
+              ) : (
+                <span className="shrink-0 text-surface-400">{t(lang, "weatherNoData")}</span>
+              )}
+              <span
+                className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${VERDICT_BADGE[v.level]}`}
               >
-                <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${VERDICT_DOT[v.level]}`} />
-                <span className="font-semibold min-w-0 flex-1 truncate">{fmtDate(d.date)}</span>
-                <span dir="ltr" className="shrink-0">
-                  {fmtNum(d.tempMinC)}°–{fmtNum(d.tempMaxC)}°
-                </span>
-                <span dir="ltr" className="shrink-0 text-surface-400">
-                  {fmtNum(d.windMaxKmh)}km/h · {fmtNum(d.rainMm, 1)}mm
-                </span>
-                <span
-                  className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${VERDICT_BADGE[v.level]}`}
-                >
-                  {t(lang, `weatherVerdict${cap(v.level)}` as TranslationKey)}
-                </span>
-              </button>
-            );
-          })}
-        </section>
-      )}
+                {t(lang, `weatherVerdict${cap(v.level)}` as TranslationKey)}
+              </span>
+            </button>
+          );
+        })}
+      </section>
 
       <p className="text-[11px] text-surface-400">
         {t(lang, "weatherAttribution")}{" "}
