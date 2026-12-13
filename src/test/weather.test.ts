@@ -3,13 +3,36 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_WEATHER_THRESHOLDS,
   GOVERNORATES,
+  WEATHER_CACHE_KEY,
+  WEATHER_CACHE_MAX_AGE_MS,
+  addDaysToKey,
   buildOpenMeteoUrl,
   evaluateWeather,
+  forecastForDate,
+  getCachedForecast,
   getMoonInfo,
+  isForecastStale,
   parseOpenMeteoForecast,
+  putCachedForecast,
   sanitizeThresholds,
+  tunisTodayKey,
+  upcomingDays,
   type DayForecast,
 } from "@/lib/weather";
+
+// jsdom here may lack localStorage; shim an in-memory one for the cache tests.
+if (typeof localStorage === "undefined") {
+  const m = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    value: {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => void m.set(k, String(v)),
+      removeItem: (k: string) => void m.delete(k),
+      clear: () => m.clear(),
+    },
+    configurable: true,
+  });
+}
 
 function benignDay(overrides: Partial<DayForecast> = {}): DayForecast {
   return {
@@ -50,6 +73,8 @@ describe("Open-Meteo URL and parsing", () => {
     expect(url).toContain("https://api.open-meteo.com/v1/forecast?");
     expect(url).toContain("latitude=36.8065");
     expect(url).toContain("wind_gusts_10m_max");
+    expect(url).toContain("precipitation_sum");
+    expect(url).not.toContain("rain_sum");
     expect(url).toContain("precipitation_probability_max");
     expect(url).toContain("sunshine_duration");
     expect(url).toContain("visibility");
@@ -66,7 +91,7 @@ describe("Open-Meteo URL and parsing", () => {
         temperature_2m_min: [15, 10],
         wind_speed_10m_max: [12.9, 20],
         wind_gusts_10m_max: [35.6, 65.2],
-        rain_sum: [0, 2.4],
+        precipitation_sum: [0, 2.4],
         precipitation_probability_max: [8, null],
         sunrise: ["2026-12-13T07:23", "2026-12-14T07:24"],
         sunset: ["2026-12-13T17:05", "2026-12-14T17:05"],
@@ -170,5 +195,58 @@ describe("moon computation (offline, SunCalc)", () => {
     for (const d of [moon.rise, moon.set]) {
       if (d !== null) expect(Number.isFinite(d.getTime())).toBe(true);
     }
+  });
+});
+
+describe("Africa/Tunis date alignment", () => {
+  it("tunisTodayKey follows the Tunis calendar, including the UTC+1 rollover", () => {
+    expect(tunisTodayKey(new Date("2026-12-13T10:00:00Z"))).toBe("2026-12-13");
+    expect(tunisTodayKey(new Date("2026-12-13T23:30:00Z"))).toBe("2026-12-14");
+    expect(addDaysToKey("2026-12-13", 1)).toBe("2026-12-14");
+    expect(addDaysToKey("2026-12-31", 1)).toBe("2027-01-01");
+  });
+
+  it("upcomingDays drops past days and forecastForDate never fabricates a day", () => {
+    const days = [
+      benignDay({ date: "2026-12-12" }),
+      benignDay({ date: "2026-12-13", tempMaxC: 24 }),
+      benignDay({ date: "2026-12-14", tempMaxC: 19 }),
+    ];
+    const upcoming = upcomingDays(days, "2026-12-13");
+    expect(upcoming.map((d) => d.date)).toEqual(["2026-12-13", "2026-12-14"]);
+    expect(forecastForDate(upcoming, "2026-12-13")?.tempMaxC).toBe(24);
+    expect(forecastForDate(upcoming, addDaysToKey("2026-12-13", 1))?.tempMaxC).toBe(19);
+    expect(forecastForDate(upcoming, "2026-12-15")).toBeNull();
+    expect(forecastForDate(null, "2026-12-13")).toBeNull();
+    // A missing date can never be judged good.
+    expect(evaluateWeather(forecastForDate(upcoming, "2026-12-15")).level).toBe("unknown");
+  });
+});
+
+describe("cache staleness and v1 invalidation", () => {
+  it("isForecastStale flags only caches older than 12 hours", () => {
+    const now = 1_000_000_000_000;
+    expect(WEATHER_CACHE_MAX_AGE_MS).toBe(12 * 60 * 60 * 1000);
+    expect(isForecastStale(now - WEATHER_CACHE_MAX_AGE_MS + 1, now)).toBe(false);
+    expect(isForecastStale(now - WEATHER_CACHE_MAX_AGE_MS, now)).toBe(false);
+    expect(isForecastStale(now - WEATHER_CACHE_MAX_AGE_MS - 1, now)).toBe(true);
+  });
+
+  it("ignores the old v1 cache and writes only under the v2 key", () => {
+    localStorage.clear();
+    localStorage.setItem(
+      "tiu-weather-cache-v1",
+      JSON.stringify({
+        byGovernorate: {
+          "gov-tunis": { fetchedAt: 1, days: [benignDay({ tempMaxC: 99 })] },
+        },
+      }),
+    );
+    expect(getCachedForecast("gov-tunis")).toBeNull();
+
+    putCachedForecast("gov-tunis", [benignDay({ tempMaxC: 24 })]);
+    expect(getCachedForecast("gov-tunis")?.days[0]?.tempMaxC).toBe(24);
+    expect(WEATHER_CACHE_KEY).toBe("tiu-weather-cache-v2");
+    expect(localStorage.getItem(WEATHER_CACHE_KEY)).toContain("gov-tunis");
   });
 });

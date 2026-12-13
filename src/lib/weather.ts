@@ -134,7 +134,7 @@ export function buildOpenMeteoUrl(target: GovernorateWeatherTarget): string {
     latitude: String(target.lat),
     longitude: String(target.lng),
     daily:
-      "temperature_2m_max,temperature_2m_min,wind_speed_10m_max,wind_gusts_10m_max,rain_sum,precipitation_probability_max,sunrise,sunset,sunshine_duration",
+      "temperature_2m_max,temperature_2m_min,wind_speed_10m_max,wind_gusts_10m_max,precipitation_sum,precipitation_probability_max,sunrise,sunset,sunshine_duration",
     hourly: "visibility,cloud_cover",
     timezone: "Africa/Tunis",
     forecast_days: "7",
@@ -149,7 +149,7 @@ interface OpenMeteoResponse {
     temperature_2m_min?: Array<number | null>;
     wind_speed_10m_max?: Array<number | null>;
     wind_gusts_10m_max?: Array<number | null>;
-    rain_sum?: Array<number | null>;
+    precipitation_sum?: Array<number | null>;
     precipitation_probability_max?: Array<number | null>;
     sunrise?: Array<string | null>;
     sunset?: Array<string | null>;
@@ -201,7 +201,7 @@ export function parseOpenMeteoForecast(json: unknown): DayForecast[] {
       tempMinC: num(daily?.temperature_2m_min?.[i]),
       windMaxKmh: num(daily?.wind_speed_10m_max?.[i]),
       gustMaxKmh: num(daily?.wind_gusts_10m_max?.[i]),
-      rainMm: num(daily?.rain_sum?.[i]),
+      rainMm: num(daily?.precipitation_sum?.[i]),
       rainProbabilityPct: num(daily?.precipitation_probability_max?.[i]),
       visibilityMinKm: visMin,
       cloudCoverPct: cloudMean,
@@ -224,7 +224,17 @@ export async function fetchGovernorateWeather(
 
 // --- Offline cache (last fetched forecast per governorate, in localStorage) ---
 
-const CACHE_KEY = "tiu-weather-cache-v1";
+// v2: v1 entries used the old rain_sum field and unaligned cached days, so
+// they are intentionally invalidated rather than migrated.
+export const WEATHER_CACHE_KEY = "tiu-weather-cache-v2";
+const CACHE_KEY = WEATHER_CACHE_KEY;
+
+/** Cached forecasts older than this (12 h) must be flagged to the user. */
+export const WEATHER_CACHE_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+
+export function isForecastStale(fetchedAt: number, now: number): boolean {
+  return now - fetchedAt > WEATHER_CACHE_MAX_AGE_MS;
+}
 
 export interface WeatherCacheEntry {
   fetchedAt: number;
@@ -260,6 +270,31 @@ export function putCachedForecast(governorateId: string, days: DayForecast[]): v
   } catch {
     /* storage full/blocked: cache is best-effort only */
   }
+}
+
+// --- Date alignment (Africa/Tunis calendar) ---
+
+/** Current calendar date in Africa/Tunis as YYYY-MM-DD. */
+export function tunisTodayKey(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Tunis" }).format(now);
+}
+
+/** Adds whole days to a YYYY-MM-DD key (UTC noon arithmetic, timezone-safe). */
+export function addDaysToKey(dateKey: string, days: number): string {
+  const d = new Date(`${dateKey}T12:00:00Z`);
+  if (!Number.isFinite(d.getTime())) return dateKey;
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Drops forecast days before todayKey (ISO keys compare lexicographically). */
+export function upcomingDays(days: DayForecast[], todayKey: string): DayForecast[] {
+  return days.filter((d) => d.date >= todayKey);
+}
+
+/** The forecast for an exact date key, or null when that date is absent. */
+export function forecastForDate(days: DayForecast[] | null, dateKey: string): DayForecast | null {
+  return days?.find((d) => d.date === dateKey) ?? null;
 }
 
 // --- Moon (computed locally with SunCalc; no network needed) ---
