@@ -37,6 +37,11 @@ export function useApp(): AppContextValue {
   return ctx;
 }
 
+/** Like useApp but returns null outside a provider (bare renders/tests). */
+export function useAppOptional(): AppContextValue | null {
+  return useContext(AppContext);
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [data, setData] = useState<AppData | null>(null);

@@ -37,6 +37,8 @@ import {
 } from '@/lib/dataStore';
 import { importFile, retrieveFileBlob } from '@/lib/fileService';
 import { Modal } from '@/components/Modal';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { CustomSelect } from '@/components/CustomSelect';
 import { MeasurementUnitSettings } from '@/components/MeasurementUnitSettings';
 import {
   TUNISIA_BOUNDS,
@@ -162,6 +164,7 @@ export function GeoPage() {
   const [draft, setDraft] = useState<LatLng[]>([]);
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [markerForm, setMarkerForm] = useState<MarkerForm | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ kind: 'bookmarks' | 'routes' | 'polygons'; id: string } | null>(null);
   const modalOpenRef = useRef(false);
   const [shapeForm, setShapeForm] = useState<ShapeForm | null>(null);
 
@@ -592,7 +595,14 @@ export function GeoPage() {
   }
 
   function removeItem(kind: 'bookmarks' | 'routes' | 'polygons', id: string) {
-    if (!window.confirm(t(lang, 'confirmDeleteItem'))) return;
+    setPendingDelete({ kind, id });
+  }
+
+  function confirmRemoveItem() {
+    const pending = pendingDelete;
+    if (!pending) return;
+    setPendingDelete(null);
+    const { kind, id } = pending;
     if (kind === 'routes' && editingRouteId === id) setEditingRouteId(null);
     void mutate((d) => {
       if (kind === 'bookmarks') return { ...d, bookmarks: d.bookmarks.filter((x) => x.id !== id) };
@@ -1137,20 +1147,16 @@ export function GeoPage() {
             />
             <label className="block text-xs text-surface-400">
               {t(lang, 'geoCategory')}
-              <select
+              <CustomSelect
                 value={markerForm.category}
-                onChange={(e) => {
-                  const c = e.target.value as GeoCategory;
+                onChange={(v) => {
+                  const c = v as GeoCategory;
                   setMarkerForm({ ...markerForm, category: c, icon: CATEGORY_DEFAULTS[c].icon, color: CATEGORY_DEFAULTS[c].color });
                 }}
-                className={`${fieldCls} mt-1 text-surface-900 dark:text-surface-100`}
-              >
-                {GEO_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {t(lang, catKey(c))}
-                  </option>
-                ))}
-              </select>
+                ariaLabel={t(lang, 'geoCategory')}
+                options={GEO_CATEGORIES.map((c) => ({ value: c, label: t(lang, catKey(c)) }))}
+                className={`${fieldCls} mt-1 text-surface-900 dark:text-surface-100 flex items-center justify-between gap-2 cursor-pointer`}
+              />
             </label>
             <div>
               <p className="text-xs text-surface-400 mb-1">{t(lang, 'geoIcon')}</p>
@@ -1201,17 +1207,13 @@ export function GeoPage() {
             />
             <label className="block text-xs text-surface-400">
               {t(lang, 'geoCategory')}
-              <select
+              <CustomSelect
                 value={shapeForm.category}
-                onChange={(e) => setShapeForm({ ...shapeForm, category: e.target.value as GeoCategory })}
-                className={`${fieldCls} mt-1 text-surface-900 dark:text-surface-100`}
-              >
-                {GEO_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {t(lang, catKey(c))}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setShapeForm({ ...shapeForm, category: v as GeoCategory })}
+                ariaLabel={t(lang, 'geoCategory')}
+                options={GEO_CATEGORIES.map((c) => ({ value: c, label: t(lang, catKey(c)) }))}
+                className={`${fieldCls} mt-1 text-surface-900 dark:text-surface-100 flex items-center justify-between gap-2 cursor-pointer`}
+              />
             </label>
             {shapeForm.kind === 'route' && (
               <div>
@@ -1268,6 +1270,14 @@ export function GeoPage() {
           </button>
         </div>
       </Modal>
+
+      <ConfirmDialog
+        open={!!pendingDelete}
+        title={t(lang, 'confirmDelete')}
+        message={t(lang, 'confirmDeleteItem')}
+        onConfirm={confirmRemoveItem}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }
@@ -1296,6 +1306,7 @@ function OfflineMapsModal({ open, onClose, onChanged }: { open: boolean; onClose
   const { data, showToast } = useApp();
   const lang = data.language;
   const [packs, setPacks] = useState<DownloadedPackMeta[]>([]);
+  const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<PackDownloadProgress | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -1332,7 +1343,13 @@ function OfflineMapsModal({ open, onClose, onChanged }: { open: boolean; onClose
   }
 
   async function remove(id: string) {
-    if (!window.confirm(t(lang, 'confirmDeleteItem'))) return;
+    setPendingRemoveId(id);
+  }
+
+  async function confirmRemove() {
+    const id = pendingRemoveId;
+    if (!id) return;
+    setPendingRemoveId(null);
     await deleteOfflinePack(id);
     await refresh();
     onChanged();
@@ -1398,6 +1415,13 @@ function OfflineMapsModal({ open, onClose, onChanged }: { open: boolean; onClose
           );
         })}
       </ul>
+      <ConfirmDialog
+        open={pendingRemoveId !== null}
+        title={t(lang, 'confirmDelete')}
+        message={t(lang, 'confirmDeleteItem')}
+        onConfirm={() => void confirmRemove()}
+        onCancel={() => setPendingRemoveId(null)}
+      />
     </Modal>
   );
 }

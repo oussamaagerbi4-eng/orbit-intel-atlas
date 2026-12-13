@@ -20,6 +20,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import { t, type TranslationKey } from '@/lib/i18n';
 import { Link, useLocation } from '@tanstack/react-router';
+import { CustomSelect } from '@/components/CustomSelect';
 import { PAGE_PATHS, pageFromPath, type PageId } from '@/lib/pages';
 
 const NAV: Array<{ id: PageId; icon: React.ElementType; key: TranslationKey }> = [
@@ -122,16 +123,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
           >
             <Menu size={20} />
           </button>
-          <h1 className="font-bold text-lg flex-1 truncate">{t(lang, NAV.find((n) => n.id === page)?.key || 'dashboard')}</h1>
-          <select
+          <h1 className="font-bold text-lg flex-1">{t(lang, NAV.find((n) => n.id === page)?.key || 'dashboard')}</h1>
+          <CustomSelect
             value={lang}
-            onChange={(e) => setLanguage(e.target.value as 'ar' | 'fr')}
-            aria-label={t(lang, 'language')}
-            className="text-xs rounded-lg border border-surface-300 dark:border-surface-700 bg-transparent px-2 py-1.5 cursor-pointer"
-          >
-            <option value="ar">العربية</option>
-            <option value="fr">Français</option>
-          </select>
+            onChange={(v) => setLanguage(v as 'ar' | 'fr')}
+            ariaLabel={t(lang, 'language')}
+            options={[
+              { value: 'ar', label: 'العربية' },
+              { value: 'fr', label: 'Français' },
+            ]}
+            className="text-xs rounded-lg border border-surface-300 dark:border-surface-700 bg-transparent px-2 py-1.5 cursor-pointer flex items-center gap-1.5 shrink-0"
+          />
           <button
             onClick={() => setTheme(dark ? 'light' : 'dark')}
             aria-label={t(lang, 'theme')}

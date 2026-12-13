@@ -83,7 +83,10 @@ function makeData(): AppData {
   };
 }
 
-const confirmMock = vi.fn(() => true);
+/** Folder deletion now asks via the custom ConfirmDialog, not window.confirm. */
+async function confirmFolderDelete() {
+  fireEvent.click(await screen.findByRole("button", { name: t("ar", "confirm") }));
+}
 
 async function renderBrowser() {
   storeMocks.loadAppData.mockResolvedValue(makeData());
@@ -113,8 +116,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   storeMocks.saveAppData.mockResolvedValue(undefined);
   storeMocks.saveStoredFiles.mockResolvedValue(undefined);
-  window.confirm = confirmMock;
-  confirmMock.mockReturnValue(true);
 });
 
 describe("folder deletion safety", () => {
@@ -122,6 +123,7 @@ describe("folder deletion safety", () => {
     await renderBrowser();
 
     fireEvent.click(screen.getByLabelText(t("ar", "delete")));
+    await confirmFolderDelete();
     await waitFor(() => expect(screen.queryByText("FolderA")).toBeNull());
 
     // Subfolder reparented to the root is now visible; the moved file is too.
@@ -148,6 +150,7 @@ describe("folder deletion safety", () => {
     storeMocks.saveStoredFiles.mockRejectedValueOnce(new Error("quota exceeded"));
 
     fireEvent.click(screen.getByLabelText(t("ar", "delete")));
+    await confirmFolderDelete();
     await act(async () => {
       await Promise.resolve();
     });
@@ -162,6 +165,7 @@ describe("folder deletion safety", () => {
     storeMocks.saveAppData.mockRejectedValueOnce(new Error("quota exceeded"));
 
     fireEvent.click(screen.getByLabelText(t("ar", "delete")));
+    await confirmFolderDelete();
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -184,9 +188,8 @@ describe("folder deletion safety", () => {
     expect(trash.className).toContain("sm:group-hover:opacity-100");
 
     // Tapping the folder name navigates into it without asking to delete.
-    confirmMock.mockClear();
     fireEvent.click(screen.getByText("FolderA"));
-    expect(confirmMock).not.toHaveBeenCalled();
+    expect(screen.queryByText(t("ar", "deleteFolderConfirm"))).toBeNull();
     expect(await screen.findByText("in-a.txt")).toBeTruthy();
     expect(screen.getByText("FolderB")).toBeTruthy();
   });

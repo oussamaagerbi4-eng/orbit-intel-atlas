@@ -14,6 +14,8 @@ import {
   Wind,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
+import { CustomSelect } from "@/components/CustomSelect";
+import { DatePickerSheet } from "@/components/DatePickerSheet";
 import { t, type TranslationKey } from "@/lib/i18n";
 import {
   DEFAULT_WEATHER_THRESHOLDS,
@@ -276,29 +278,27 @@ export function WeatherPage() {
         <div className="grid sm:grid-cols-[1fr_auto] gap-3 items-end">
           <label className="text-xs text-surface-400 block">
             {t(lang, "weatherGovernorate")}
-            <select
-              aria-label={t(lang, "weatherGovernorate")}
-              className={`${fieldCls} mt-1`}
+            <CustomSelect
+              ariaLabel={t(lang, "weatherGovernorate")}
+              className={`${fieldCls} mt-1 flex items-center justify-between gap-2 cursor-pointer`}
               value={govId}
-              onChange={(e) => setGovId(e.target.value)}
-            >
-              {GOVERNORATES.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {lang === "ar" ? g.nameAr : g.nameFr}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setGovId(v)}
+              searchable
+              options={GOVERNORATES.map((g) => ({
+                value: g.id,
+                label: lang === "ar" ? g.nameAr : g.nameFr,
+              }))}
+            />
           </label>
           <label className="text-xs text-surface-400 block">
             {t(lang, "weatherPickDate")}
-            <input
-              type="date"
-              aria-label={t(lang, "weatherPickDate")}
-              className={`${fieldCls} mt-1`}
+            <DatePickerSheet
+              ariaLabel={t(lang, "weatherPickDate")}
+              className={`${fieldCls} mt-1 flex items-center justify-between gap-2 cursor-pointer`}
               min={todayKey}
               max={maxDateKey}
               value={effectiveDateKey}
-              onChange={(e) => setSelectedDateKey(e.target.value)}
+              onChange={(v) => setSelectedDateKey(v)}
             />
           </label>
         </div>
@@ -470,7 +470,7 @@ export function WeatherPage() {
               className={`w-full glass rounded-xl px-3 py-2.5 flex items-center gap-3 text-start text-xs ${active ? activeChip : ""}`}
             >
               <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${VERDICT_DOT[v.level]}`} />
-              <span className="font-semibold min-w-0 flex-1 truncate">{fmtDate(key)}</span>
+              <span className="font-semibold flex-1">{fmtDate(key)}</span>
               {d ? (
                 <>
                   <span dir="ltr" className="shrink-0">

@@ -520,14 +520,16 @@ describe("Geo3D Round 2: camera, coordinates, points", () => {
 
     const distanceSelect = await screen.findByLabelText(t("ar", "distanceUnit"));
     const areaSelect = await screen.findByLabelText(t("ar", "areaUnit"));
-    expect(distanceSelect).toHaveValue("auto");
-    expect(areaSelect).toHaveValue("auto");
+    expect(distanceSelect).toHaveTextContent(t("ar", "unitAuto"));
+    expect(areaSelect).toHaveTextContent(t("ar", "unitAuto"));
 
-    fireEvent.change(distanceSelect, { target: { value: "km" } });
+    fireEvent.click(distanceSelect);
+    fireEvent.click(await screen.findByRole("option", { name: t("ar", "unitKilometres") }));
     await waitFor(() => expect(ctx.data.geoSettings.distanceUnit).toBe("km"));
     expect(ctx.data.geoSettings.areaUnit).toBe("auto");
 
-    fireEvent.change(areaSelect, { target: { value: "ha" } });
+    fireEvent.click(areaSelect);
+    fireEvent.click(await screen.findByRole("option", { name: t("ar", "unitHectares") }));
     await waitFor(() => expect(ctx.data.geoSettings.areaUnit).toBe("ha"));
     expect(ctx.data.geoSettings.distanceUnit).toBe("km");
   });

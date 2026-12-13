@@ -1,7 +1,8 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { t } from '@/lib/i18n';
+import { usePopupBackClose } from './usePopupBackClose';
 
 export function Modal({
   open,
@@ -19,6 +20,29 @@ export function Modal({
   const { data } = useApp();
   const lang = data.language;
   const panelRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [closing, setClosing] = useState(false);
+
+  // Stay mounted briefly after `open` flips false so the fade-up animation
+  // can play in reverse (smooth close; disabled under reduced-motion).
+  useEffect(() => {
+    let id: number | undefined;
+    if (open) {
+      setVisible(true);
+      setClosing(false);
+    } else if (visible) {
+      setClosing(true);
+      id = window.setTimeout(() => {
+        setVisible(false);
+        setClosing(false);
+      }, 300);
+    }
+    return () => {
+      if (id !== undefined) window.clearTimeout(id);
+    };
+  }, [open, visible]);
+
+  usePopupBackClose(open, onClose);
 
   useEffect(() => {
     if (!open) return;
@@ -29,7 +53,7 @@ export function Modal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!visible) return null;
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
@@ -42,7 +66,9 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`glass rounded-2xl w-full ${width} max-h-[88vh] overflow-y-auto scrollbar-thin animate-fade-up`}
+        className={`glass rounded-2xl w-full ${width} max-h-[88vh] overflow-y-auto scrollbar-thin animate-fade-up ${
+          closing ? '[animation-direction:reverse]' : ''
+        }`}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-surface-200/60 dark:border-surface-800/60 sticky top-0 glass rounded-t-2xl">
           <h2 className="font-semibold text-base">{title}</h2>
