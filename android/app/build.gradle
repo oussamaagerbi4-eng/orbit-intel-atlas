@@ -21,7 +21,11 @@ android {
     defaultConfig {
         applicationId "com.tiu.intel"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
+        // CI passes -PversionCodeOverride=<github.run_number> so every
+        // workflow build is installable over the previous one; local
+        // builds default to 1.
+        def versionCodeOverride = project.findProperty("versionCodeOverride")
+        versionCode versionCodeOverride != null ? versionCodeOverride.toString().toInteger() : 1
         versionName "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

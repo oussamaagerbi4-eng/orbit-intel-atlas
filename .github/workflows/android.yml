@@ -69,7 +69,9 @@ jobs:
 
       - name: Build release APK
         working-directory: android
-        run: ./gradlew :app:assembleRelease --no-daemon
+        # versionCode auto-increments per workflow run (GitHub run_number),
+        # so each APK installs as an update over the previous one.
+        run: ./gradlew :app:assembleRelease --no-daemon -PversionCodeOverride=${{ github.run_number }}
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
