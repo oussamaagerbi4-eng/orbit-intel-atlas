@@ -184,8 +184,11 @@ describe("folder deletion safety", () => {
     await renderBrowser();
     const trash = screen.getByLabelText(t("ar", "delete"));
     expect(trash.className).toContain("opacity-100");
-    expect(trash.className).toContain("sm:opacity-0");
-    expect(trash.className).toContain("sm:group-hover:opacity-100");
+    // Visibility follows hover capability, not screen width: landscape
+    // phones (wide but touch-only) must still show the delete button.
+    expect(trash.className).not.toContain("sm:opacity-0");
+    expect(trash.className).toContain("[@media(hover:hover)]:opacity-0");
+    expect(trash.className).toContain("[@media(hover:hover)]:group-hover:opacity-100");
 
     // Tapping the folder name navigates into it without asking to delete.
     fireEvent.click(screen.getByText("FolderA"));

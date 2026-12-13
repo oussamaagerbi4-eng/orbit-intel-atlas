@@ -382,7 +382,7 @@ export function FileBrowser({
                   e.stopPropagation();
                   void deleteFolder(f);
                 }}
-                className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-surface-400 hover:text-red-500 p-1.5 -m-1 shrink-0"
+                className="opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-surface-400 hover:text-red-500 p-1.5 -m-1 shrink-0"
               >
                 <Trash2 size={14} />
               </button>
