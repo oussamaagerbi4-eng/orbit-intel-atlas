@@ -302,6 +302,8 @@ describe("Geo2D circle rendering", () => {
     expect(c.options.radius).toBe(1500);
     expect(c.options.color).toBe("#f59e0b");
     expect(c.tooltip).toContain("Camp Alpha");
+    // The map report button is present in the tools bar.
+    expect(screen.getByRole("button", { name: new RegExp(t("ar", "mapReport")) })).toBeTruthy();
   });
 
   it("circle remains visible after navigation away and back (data reload)", async () => {
