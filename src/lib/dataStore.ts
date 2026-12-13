@@ -1,4 +1,9 @@
 import { getData, putData } from './fileStore';
+import {
+  DEFAULT_WEATHER_THRESHOLDS,
+  sanitizeThresholds,
+  type WeatherThresholds,
+} from './weather';
 
 export interface Folder {
   id: string;
@@ -183,6 +188,8 @@ export interface AppData {
   geoFolders: GeoFolder[];
   customMaps: CustomMapRecord[];
   geoSettings: GeoSettings;
+  /** Optional/additive: older records without it load the default thresholds. */
+  weatherThresholds?: WeatherThresholds;
   language: 'ar' | 'fr';
   theme: 'dark' | 'light';
 }
@@ -215,6 +222,7 @@ const DEFAULT_DATA: AppData = {
   geoFolders: [],
   customMaps: [],
   geoSettings: DEFAULT_GEO_SETTINGS,
+  weatherThresholds: DEFAULT_WEATHER_THRESHOLDS,
   language: 'ar',
   theme: 'dark',
 };
@@ -274,6 +282,8 @@ export async function loadAppData(): Promise<AppData> {
       distanceUnit: validDistanceUnit(stored?.geoSettings?.distanceUnit),
       areaUnit: validAreaUnit(stored?.geoSettings?.areaUnit),
     },
+    // Weather thresholds are additive and self-validating per field.
+    weatherThresholds: sanitizeThresholds(stored?.weatherThresholds),
   };
 }
 

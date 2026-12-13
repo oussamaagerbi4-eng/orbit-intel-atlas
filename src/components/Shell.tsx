@@ -7,6 +7,7 @@ import {
   Briefcase,
   Map,
   Globe2,
+  CloudSun,
   Settings,
   History,
   Sun,
@@ -29,6 +30,7 @@ const NAV: Array<{ id: PageId; icon: React.ElementType; key: TranslationKey }> =
   { id: 'projects', icon: Briefcase, key: 'projects' },
   { id: 'geo', icon: Map, key: 'geo' },
   { id: 'geo3d', icon: Globe2, key: 'geo3d' },
+  { id: 'weather', icon: CloudSun, key: 'weatherTitle' },
   { id: 'settings', icon: Settings, key: 'settings' },
   { id: 'history', icon: History, key: 'changeHistory' },
 ];

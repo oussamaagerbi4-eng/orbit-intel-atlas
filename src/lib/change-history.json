@@ -1,6 +1,78 @@
 {
-  "capturedAt": "2026-12-10T20:33:43.575242+00:00",
+  "capturedAt": "2026-12-13T00:14:14.881993+00:00",
   "entries": [
+    {
+      "id": "6c594dfc9185e4e0bcfe2714367fd37843c725f4",
+      "shortId": "6c594df",
+      "date": "2026-12-12T23:53:57+01:00",
+      "subject": "Merge remote-tracking branch 'origin/main'",
+      "merge": true,
+      "files": [
+        ".env",
+        "AGENTS.md",
+        "bun.lock",
+        "drizzle/migrations/meta/_journal.json",
+        "drizzle/schema.ts",
+        "package.json",
+        "src/integrations/supabase/auth-attacher.ts",
+        "src/integrations/supabase/auth-middleware.ts",
+        "src/integrations/supabase/client.server.ts",
+        "src/integrations/supabase/client.ts",
+        "src/integrations/supabase/cron-auth.ts",
+        "src/integrations/supabase/previewAuthStorage.ts",
+        "src/integrations/supabase/types.ts",
+        "src/lib/change-history.json",
+        "src/start.ts",
+        "supabase/config.toml"
+      ]
+    },
+    {
+      "id": "c0794483bc3f5c6ee7afe07ddd18522836f4cbcc",
+      "shortId": "c079448",
+      "date": "2026-12-12T23:40:07+01:00",
+      "subject": "fix: make folder deletion safe and touch-friendly",
+      "merge": false,
+      "files": [
+        "src/components/FileBrowser.tsx",
+        "src/lib/i18n.ts",
+        "src/test/folder-deletion.test.tsx"
+      ]
+    },
+    {
+      "id": "7d025b5880c76363c83dbc96d65598e2eff2b964",
+      "shortId": "7d025b5",
+      "date": "2026-12-12T21:47:28Z",
+      "subject": "Work in progress",
+      "merge": false,
+      "files": [
+        "src/integrations/supabase/previewAuthStorage.ts"
+      ]
+    },
+    {
+      "id": "b444cd6f0fb6a3cac6bd6676ea0e678f0c31cdb2",
+      "shortId": "b444cd6",
+      "date": "2026-12-10T20:33:49Z",
+      "subject": "Enable Lovable Cloud connection",
+      "merge": false,
+      "files": [
+        ".env",
+        "AGENTS.md",
+        "bun.lock",
+        "drizzle/migrations/meta/_journal.json",
+        "drizzle/schema.ts",
+        "package.json",
+        "src/integrations/supabase/auth-attacher.ts",
+        "src/integrations/supabase/auth-middleware.ts",
+        "src/integrations/supabase/client.server.ts",
+        "src/integrations/supabase/client.ts",
+        "src/integrations/supabase/cron-auth.ts",
+        "src/integrations/supabase/previewAuthStorage.ts",
+        "src/integrations/supabase/types.ts",
+        "src/lib/change-history.json",
+        "src/start.ts",
+        "supabase/config.toml"
+      ]
+    },
     {
       "id": "2c4e6b4755593f86622b295a8ad9f7ff71b61056",
       "shortId": "2c4e6b4",

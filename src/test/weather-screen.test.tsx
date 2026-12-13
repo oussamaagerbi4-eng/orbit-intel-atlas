@@ -1,0 +1,244 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { AppProvider, useApp } from "@/context/AppContext";
+import { DEFAULT_GEO_SETTINGS, type AppData } from "@/lib/dataStore";
+import { t } from "@/lib/i18n";
+import { WeatherPage } from "@/screens/WeatherScreen";
+import { DEFAULT_WEATHER_THRESHOLDS, putCachedForecast, type DayForecast } from "@/lib/weather";
+
+// jsdom here may lack localStorage; shim an in-memory one for the cache tests.
+if (typeof localStorage === "undefined") {
+  const m = new Map<string, string>();
+  Object.defineProperty(globalThis, "localStorage", {
+    value: {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => void m.set(k, String(v)),
+      removeItem: (k: string) => void m.delete(k),
+      clear: () => m.clear(),
+    },
+    configurable: true,
+  });
+}
+
+const storeMocks = vi.hoisted(() => ({
+  loadAppData: vi.fn(),
+  saveAppData: vi.fn(),
+  listStoredFiles: vi.fn(),
+  saveStoredFiles: vi.fn(),
+}));
+
+vi.mock("@/lib/dataStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/dataStore")>();
+  return { ...actual, loadAppData: storeMocks.loadAppData, saveAppData: storeMocks.saveAppData };
+});
+
+vi.mock("@/lib/fileService", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/fileService")>();
+  return {
+    ...actual,
+    listStoredFiles: storeMocks.listStoredFiles,
+    saveStoredFiles: storeMocks.saveStoredFiles,
+  };
+});
+
+function makeData(): AppData {
+  return {
+    folders: [],
+    activity: [],
+    projects: [],
+    bookmarks: [],
+    routes: [],
+    polygons: [],
+    circles: [],
+    geoFolders: [],
+    customMaps: [],
+    geoSettings: DEFAULT_GEO_SETTINGS,
+    weatherThresholds: DEFAULT_WEATHER_THRESHOLDS,
+    language: "ar",
+    theme: "dark",
+  };
+}
+
+interface DaySpec {
+  tmax: number;
+  tmin: number;
+  wind: number;
+  gust: number;
+  rain: number;
+  visKm: number;
+}
+
+function payloadFor(spec: DaySpec[], daysCount = 7) {
+  const dates = Array.from({ length: daysCount }, (_, i) => {
+    const d = new Date(Date.UTC(2026, 11, 13 + i));
+    return d.toISOString().slice(0, 10);
+  });
+  const pick = (i: number, key: keyof DaySpec) => spec[Math.min(i, spec.length - 1)]![key];
+  const hourlyTime: string[] = [];
+  const hourlyVis: number[] = [];
+  const hourlyCloud: number[] = [];
+  dates.forEach((date, di) => {
+    for (let h = 0; h < 24; h++) {
+      hourlyTime.push(`${date}T${String(h).padStart(2, "0")}:00`);
+      // First hour carries the day's spec visibility (m), so the daily min matches visKm.
+      hourlyVis.push(h === 0 ? pick(di, "visKm") * 1000 : 20000);
+      hourlyCloud.push(40);
+    }
+  });
+  // Day 1 visibility: the spec's visKm for the first day (min of the day).
+  return {
+    daily: {
+      time: dates,
+      temperature_2m_max: dates.map((_, i) => pick(i, "tmax")),
+      temperature_2m_min: dates.map((_, i) => pick(i, "tmin")),
+      wind_speed_10m_max: dates.map((_, i) => pick(i, "wind")),
+      wind_gusts_10m_max: dates.map((_, i) => pick(i, "gust")),
+      rain_sum: dates.map((_, i) => pick(i, "rain")),
+      precipitation_probability_max: dates.map(() => 5),
+      sunrise: dates.map((d) => `${d}T07:23`),
+      sunset: dates.map((d) => `${d}T17:05`),
+      sunshine_duration: dates.map(() => 27000),
+    },
+    hourly: {
+      time: hourlyTime,
+      visibility: hourlyVis,
+      cloud_cover: hourlyCloud,
+    },
+  };
+}
+
+const tunisSpec: DaySpec[] = [
+  { tmax: 24, tmin: 15, wind: 12.9, gust: 20, rain: 0, visKm: 20 },
+  { tmax: 19, tmin: 12, wind: 15, gust: 25, rain: 0.5, visKm: 18 },
+];
+const sfaxSpec: DaySpec[] = [{ tmax: 30, tmin: 20, wind: 8, gust: 12, rain: 0, visKm: 25 }];
+
+let ctx!: ReturnType<typeof useApp>;
+function Probe() {
+  ctx = useApp();
+  return <span data-testid="ready">{String(ctx.ready)}</span>;
+}
+
+async function renderWeather() {
+  const utils = render(
+    <AppProvider>
+      <Probe />
+      <WeatherPage />
+    </AppProvider>,
+  );
+  await waitFor(() => expect(screen.getByTestId("ready")).toHaveTextContent("true"));
+  return utils;
+}
+
+let fetchUrls: string[] = [];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  fetchUrls = [];
+  storeMocks.loadAppData.mockResolvedValue(makeData());
+  storeMocks.listStoredFiles.mockResolvedValue([]);
+  storeMocks.saveAppData.mockResolvedValue(undefined);
+  storeMocks.saveStoredFiles.mockResolvedValue(undefined);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      fetchUrls.push(String(url));
+      const payload = String(url).includes("34.7406")
+        ? payloadFor(sfaxSpec)
+        : payloadFor(tunisSpec);
+      return { ok: true, status: 200, json: async () => payload };
+    }),
+  );
+});
+
+describe("WeatherPage", () => {
+  it("loads today's forecast for Tunis with verdict, details and moon", async () => {
+    await renderWeather();
+    expect(await screen.findByText("24°")).toBeTruthy();
+    expect(screen.getByTestId("weather-verdict")).toHaveTextContent(t("ar", "weatherVerdictGood"));
+    expect(screen.getAllByText(/km\/h/).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(t("ar", "weatherMoon"))).toBeTruthy();
+    expect(fetchUrls[0]).toContain("latitude=36.8065");
+  });
+
+  it("tomorrow button switches to the second forecast day", async () => {
+    await renderWeather();
+    expect(await screen.findByText("24°")).toBeTruthy();
+    fireEvent.click(screen.getByText(t("ar", "weatherTomorrow")));
+    expect(await screen.findByText("19°")).toBeTruthy();
+  });
+
+  it("governorate selector refetches for the chosen governorate", async () => {
+    await renderWeather();
+    expect(await screen.findByText("24°")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(t("ar", "weatherGovernorate")), {
+      target: { value: "gov-sfax" },
+    });
+    expect(await screen.findByText("30°")).toBeTruthy();
+    expect(fetchUrls.some((u) => u.includes("latitude=34.7406"))).toBe(true);
+  });
+
+  it("7-days mode lists seven day rows that can be selected", async () => {
+    await renderWeather();
+    expect(await screen.findByText("24°")).toBeTruthy();
+    fireEvent.click(screen.getByText(t("ar", "weatherWeek")));
+    const rows = await screen.findAllByText(/°–\d+°/);
+    expect(rows.length).toBeGreaterThanOrEqual(7);
+    fireEvent.click(rows[1]!);
+    // Day 2 detail (19°) becomes the selected day's headline values.
+    expect(await screen.findByText("19°")).toBeTruthy();
+  });
+
+  it("offline with a cached forecast shows cached data with its fetch date note", async () => {
+    const cachedDay: DayForecast = {
+      date: "2026-12-13",
+      tempMaxC: 27,
+      tempMinC: 18,
+      windMaxKmh: 10,
+      gustMaxKmh: 14,
+      rainMm: 0,
+      rainProbabilityPct: 0,
+      visibilityMinKm: 25,
+      cloudCoverPct: 20,
+      sunrise: "2026-12-13T07:23",
+      sunset: "2026-12-13T17:05",
+      sunshineDurationSec: 27000,
+    };
+    putCachedForecast("gov-tunis", [cachedDay]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network down");
+      }),
+    );
+    await renderWeather();
+    expect(await screen.findByText("27°")).toBeTruthy();
+    expect(screen.getByText(new RegExp(t("ar", "weatherCachedNote")))).toBeTruthy();
+  });
+
+  it("editing a threshold in settings re-evaluates the verdict", async () => {
+    await renderWeather();
+    expect(await screen.findByText("24°")).toBeTruthy();
+    expect(screen.getByTestId("weather-verdict")).toHaveTextContent(t("ar", "weatherVerdictGood"));
+
+    fireEvent.click(screen.getByText(t("ar", "weatherThresholds")));
+    const input = await screen.findByLabelText(t("ar", "weatherWindBad"));
+    // Clearing a threshold field must not persist 0.
+    fireEvent.change(input, { target: { value: "" } });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(ctx.data.weatherThresholds?.windBadKmh).toBe(50);
+    fireEvent.change(input, { target: { value: "10" } });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(ctx.data.weatherThresholds?.windBadKmh).toBe(10);
+    await waitFor(() =>
+      expect(screen.getByTestId("weather-verdict")).toHaveTextContent(t("ar", "weatherVerdictBad")),
+    );
+  });
+});
