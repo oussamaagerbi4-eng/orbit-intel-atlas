@@ -4,6 +4,11 @@ import {
   sanitizeThresholds,
   type WeatherThresholds,
 } from './weather';
+import {
+  DEFAULT_MAP_REPORT_SETTINGS,
+  sanitizeMapReportSettings,
+  type MapReportSettings,
+} from './mapReport';
 
 export interface Folder {
   id: string;
@@ -190,6 +195,8 @@ export interface AppData {
   geoSettings: GeoSettings;
   /** Optional/additive: older records without it load the default thresholds. */
   weatherThresholds?: WeatherThresholds;
+  /** Optional/additive: older records without it load default report settings. */
+  mapReportSettings?: MapReportSettings;
   language: 'ar' | 'fr';
   theme: 'dark' | 'light';
 }
@@ -223,6 +230,7 @@ const DEFAULT_DATA: AppData = {
   customMaps: [],
   geoSettings: DEFAULT_GEO_SETTINGS,
   weatherThresholds: DEFAULT_WEATHER_THRESHOLDS,
+  mapReportSettings: DEFAULT_MAP_REPORT_SETTINGS,
   language: 'ar',
   theme: 'dark',
 };
@@ -284,6 +292,8 @@ export async function loadAppData(): Promise<AppData> {
     },
     // Weather thresholds are additive and self-validating per field.
     weatherThresholds: sanitizeThresholds(stored?.weatherThresholds),
+    // Map report settings are additive and self-validating per field.
+    mapReportSettings: sanitizeMapReportSettings(stored?.mapReportSettings),
   };
 }
 

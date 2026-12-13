@@ -27,6 +27,7 @@ import {
   Activity,
   Search,
   Loader2,
+  FileText,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { t } from "@/lib/i18n";
@@ -67,6 +68,15 @@ import { ensureRTLTextPlugin, offlineTileTemplate, onDemLoadStatus, registerOffl
 // package subpath.
 import rtlTextPluginUrl from "../../node_modules/@mapbox/mapbox-gl-rtl-text/dist/mapbox-gl-rtl-text.js?url";
 import { exportGeoToKml, importKmlOrKmzFile } from "@/lib/kml";
+import { MapReportPanel } from "@/components/MapReportPanel";
+import {
+  MapCaptureError,
+  niceScaleBar,
+  type ReportLegendEntry,
+  type ReportPoint,
+  type ReportScene,
+} from "@/lib/mapReport";
+import { captureMapLibreCanvas, type OverlayToggles } from "@/lib/mapReportCapture";
 import { loadAdminBoundaries } from "@/lib/adminBoundaries";
 import { parseGeoJson, validateTileArchive } from "@/lib/geoImport";
 import {
@@ -449,6 +459,7 @@ export function Geo3DPage() {
   const [selected, setSelected] = useState<FeatureRef | null>(null);
   const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState<PanelTab>(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const [cursor, setCursor] = useState<{ lat: number; lng: number; ele: number | null } | null>(
     null,
   );
@@ -634,6 +645,8 @@ export function Geo3DPage() {
         maxZoom: GEO3D_MAX_ZOOM,
         maxPitch: 85,
         attributionControl: { compact: true },
+        // Required so the map report can screenshot the WebGL canvas.
+        canvasContextAttributes: { preserveDrawingBuffer: true },
       });
       mapRef.current = map;
       if (isLegacyFlatCam && startCam) {
@@ -1355,6 +1368,163 @@ export function Geo3DPage() {
 
   function setBaseLayer(b: MapBaseLayer) {
     void mutate((d) => ({ ...d, geoSettings: { ...d.geoSettings, baseLayer: b } }));
+  }
+
+  async function getReportScene(toggles: OverlayToggles): Promise<ReportScene> {
+    const map = mapRef.current;
+    const container = containerRef.current;
+    if (!map || !container) throw new MapCaptureError("Map is not ready");
+
+    const gj = buildGeoJson({
+      markers: data.bookmarks,
+      routes: toggles.routes ? data.routes : [],
+      polygons: toggles.zones ? data.polygons : [],
+      circles: toggles.zones ? data.circles : [],
+      folders: data.geoFolders,
+      selected: null,
+    });
+    const baseCanvas = await captureMapLibreCanvas(map, async () => {
+      const linesSrc = map.getSource("lines") as maplibregl.GeoJSONSource | undefined;
+      const zonesSrc = map.getSource("zones") as maplibregl.GeoJSONSource | undefined;
+      const savedLines = linesSrc?.getData();
+      const savedZones = zonesSrc?.getData();
+      linesSrc?.setData(gj.lines as never);
+      zonesSrc?.setData(gj.zones as never);
+      const markerDisplays: Array<[HTMLElement, string]> = [];
+      if (!toggles.markers) {
+        markersRef.current.forEach((m) => {
+          const el = m.getElement();
+          markerDisplays.push([el, el.style.display]);
+          el.style.display = "none";
+        });
+      }
+      return () => {
+        if (savedLines) linesSrc?.setData(savedLines as never);
+        if (savedZones) zonesSrc?.setData(savedZones as never);
+        markerDisplays.forEach(([el, disp]) => {
+          el.style.display = disp;
+        });
+      };
+    });
+
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    const points: ReportPoint[] = [];
+    const project = (lat: number, lng: number) => {
+      const p = map.project([lng, lat]);
+      return { x: p.x, y: p.y };
+    };
+    const inView = (x: number, y: number) => x >= -60 && y >= -60 && x <= w + 60 && y <= h + 60;
+
+    if (toggles.markers) {
+      for (const b of data.bookmarks) {
+        if (!isVisible(b, data.geoFolders)) continue;
+        const p = project(b.lat, b.lng);
+        if (!inView(p.x, p.y)) continue;
+        const cat = b.category ?? "general";
+        points.push({
+          x: p.x,
+          y: p.y,
+          name: b.name,
+          lat: b.lat,
+          lng: b.lng,
+          note: b.note || undefined,
+          kind: "marker",
+          color: b.color ?? CATEGORY_DEFAULTS[cat].color,
+        });
+      }
+    }
+    if (toggles.routes) {
+      for (const r of data.routes) {
+        if (!isVisible(r, data.geoFolders) || r.points.length < 2) continue;
+        const first = r.points[0]!;
+        const p = project(first[0], first[1]);
+        if (!inView(p.x, p.y)) continue;
+        points.push({
+          x: p.x,
+          y: p.y,
+          name: r.name,
+          lat: first[0],
+          lng: first[1],
+          kind: "route",
+          color: r.color,
+          extraLabel: formatDistance(routeDistance(r.points), lang, settings.distanceUnit),
+        });
+      }
+    }
+    if (toggles.zones) {
+      for (const p of data.polygons) {
+        if (!isVisible(p, data.geoFolders) || p.points.length < 3) continue;
+        const lat = p.points.reduce((s, q) => s + q[0], 0) / p.points.length;
+        const lng = p.points.reduce((s, q) => s + q[1], 0) / p.points.length;
+        const c = project(lat, lng);
+        if (!inView(c.x, c.y)) continue;
+        points.push({
+          x: c.x,
+          y: c.y,
+          name: p.name,
+          lat,
+          lng,
+          kind: "zone",
+          color: p.color,
+          extraLabel: formatArea(polygonAreaSqMeters(p.points), lang, settings.areaUnit),
+        });
+      }
+      for (const c of data.circles) {
+        if (!isVisible(c, data.geoFolders)) continue;
+        const p = project(c.center[0], c.center[1]);
+        if (!inView(p.x, p.y)) continue;
+        points.push({
+          x: p.x,
+          y: p.y,
+          name: c.name,
+          lat: c.center[0],
+          lng: c.center[1],
+          kind: "zone",
+          color: c.color,
+          extraLabel: formatArea(circleArea(c.radius), lang, settings.areaUnit),
+        });
+      }
+    }
+
+    const legend: ReportLegendEntry[] = [];
+    const seenLegend = new Set<string>();
+    for (const p of points) {
+      const key = `${p.kind}:${p.color ?? ""}`;
+      if (seenLegend.has(key) || !p.color) continue;
+      seenLegend.add(key);
+      let label = p.name;
+      if (p.kind === "marker") {
+        const b = data.bookmarks.find((x) => x.lat === p.lat && x.lng === p.lng);
+        label = b ? t(lang, catKey(b.category ?? "general")) : p.name;
+      } else if (p.kind === "route") {
+        label = t(lang, "routes");
+      } else {
+        label = t(lang, "zones");
+      }
+      legend.push({ label, color: p.color });
+    }
+
+    const center = map.getCenter();
+    const p0 = map.project(center);
+    const p1latLng = map.unproject([p0.x + 100, p0.y]);
+    const mpp = haversineDistance([center.lat, center.lng], [p1latLng.lat, p1latLng.lng]) / 100;
+
+    return {
+      baseCanvas,
+      width: w,
+      height: h,
+      points,
+      legend,
+      metersPerPixel: mpp,
+      bearingDeg: map.getBearing(),
+      attribution: {
+        standard: "© OpenStreetMap contributors",
+        terrain: "© OpenTopoMap (CC-BY-SA)",
+        aerial: "Tiles © Esri — Maxar, Earthstar Geographics",
+      }[settings.baseLayer],
+      scaleLabel: formatDistance(niceScaleBar(mpp).meters, lang, settings.distanceUnit),
+    };
   }
 
   function setVis(key: keyof typeof vis, value: boolean) {
@@ -2255,6 +2425,13 @@ export function Geo3DPage() {
               <Layers size={15} />
               {t(lang, "g3Places")}
             </button>
+            <button
+              onClick={() => setReportOpen(true)}
+              className={`${chipCls} shrink-0 backdrop-blur`}
+            >
+              <FileText size={15} />
+              {t(lang, "mapReport")}
+            </button>
           </div>
           <div className="mt-1.5 max-w-sm pointer-events-none">
             <div className="flex gap-1.5 pointer-events-auto">
@@ -2415,6 +2592,8 @@ export function Geo3DPage() {
             )}
           </div>
         )}
+
+        <MapReportPanel open={reportOpen} onClose={() => setReportOpen(false)} getScene={getReportScene} />
 
         {/* Side / bottom panel */}
         {tab && (

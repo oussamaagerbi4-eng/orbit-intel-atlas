@@ -22,6 +22,7 @@ import {
   EyeOff,
   HardDriveDownload,
   FileUp,
+  FileText,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { t, type TranslationKey } from '@/lib/i18n';
@@ -37,6 +38,19 @@ import {
 } from '@/lib/dataStore';
 import { importFile, retrieveFileBlob } from '@/lib/fileService';
 import { Modal } from '@/components/Modal';
+import { MapReportPanel } from '@/components/MapReportPanel';
+import {
+  MapCaptureError,
+  niceScaleBar,
+  type ReportLegendEntry,
+  type ReportScene,
+} from '@/lib/mapReport';
+import {
+  captureLeafletBaseCanvas,
+  drawLeafletOverlays,
+  leafletMetersPerPixel,
+  type OverlayToggles,
+} from '@/lib/mapReportCapture';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { CustomSelect } from '@/components/CustomSelect';
 import { MeasurementUnitSettings } from '@/components/MeasurementUnitSettings';
@@ -96,6 +110,7 @@ const OfflineFirstTileLayer = L.TileLayer.extend({
   createTile(this: L.TileLayer, coords: L.Coords, done: L.DoneCallback) {
     const img = document.createElement('img');
     img.alt = '';
+    img.crossOrigin = 'anonymous';
     img.setAttribute('role', 'presentation');
     const fromNetwork = () => {
       img.onload = () => done(undefined, img);
@@ -165,6 +180,7 @@ export function GeoPage() {
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [markerForm, setMarkerForm] = useState<MarkerForm | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ kind: 'bookmarks' | 'routes' | 'polygons'; id: string } | null>(null);
+  const [reportOpen, setReportOpen] = useState(false);
   const modalOpenRef = useRef(false);
   const [shapeForm, setShapeForm] = useState<ShapeForm | null>(null);
 
@@ -221,7 +237,7 @@ export function GeoPage() {
         map.removeLayer(baseLayerRef.current);
         baseLayerRef.current = null;
       }
-      const opts: L.TileLayerOptions = { attribution: LAYER_ATTR[mode], keepBuffer: 2, maxZoom: 19 };
+      const opts: L.TileLayerOptions = { attribution: LAYER_ATTR[mode], keepBuffer: 2, maxZoom: 19, crossOrigin: true };
       const tl = (mode === 'standard' ? new OfflineFirstTileLayer(LAYER_URLS[mode], opts) : L.tileLayer(LAYER_URLS[mode], opts)).addTo(map);
       tl.bringToBack();
       attachTileHandlers(tl);
@@ -598,6 +614,59 @@ export function GeoPage() {
     setPendingDelete({ kind, id });
   }
 
+  async function getReportScene(toggles: OverlayToggles): Promise<ReportScene> {
+    const map = mapRef.current;
+    const container = containerRef.current;
+    if (!map || !container) throw new MapCaptureError('Map is not ready');
+    const baseCanvas = captureLeafletBaseCanvas(map, container);
+    const ctx = baseCanvas.getContext('2d');
+    if (!ctx) throw new MapCaptureError('Canvas 2D context unavailable');
+    const points = drawLeafletOverlays(
+      ctx,
+      map,
+      {
+        bookmarks: data.bookmarks,
+        routes: data.routes,
+        polygons: data.polygons,
+        circles: data.circles,
+        folders: data.geoFolders,
+      },
+      toggles,
+      lang,
+      settings.distanceUnit,
+      settings.areaUnit,
+    );
+    const legend: ReportLegendEntry[] = [];
+    const seenLegend = new Set<string>();
+    for (const p of points) {
+      const key = `${p.kind}:${p.color ?? ''}`;
+      if (seenLegend.has(key) || !p.color) continue;
+      seenLegend.add(key);
+      let label: string = p.name;
+      if (p.kind === 'marker') {
+        const b = data.bookmarks.find((x) => x.lat === p.lat && x.lng === p.lng);
+        label = b ? t(lang, catKey(b.category ?? 'general')) : p.name;
+      } else if (p.kind === 'route') {
+        label = t(lang, 'routes');
+      } else {
+        label = t(lang, 'zones');
+      }
+      legend.push({ label, color: p.color });
+    }
+    const mpp = leafletMetersPerPixel(map);
+    return {
+      baseCanvas,
+      width: container.clientWidth,
+      height: container.clientHeight,
+      points,
+      legend,
+      metersPerPixel: mpp,
+      bearingDeg: 0,
+      attribution: LAYER_ATTR[settings.baseLayer],
+      scaleLabel: formatDistance(niceScaleBar(mpp).meters, lang, settings.distanceUnit),
+    };
+  }
+
   function confirmRemoveItem() {
     const pending = pendingDelete;
     if (!pending) return;
@@ -823,6 +892,10 @@ export function GeoPage() {
             <button onClick={() => startTool('area')} aria-pressed={tool === 'area'} className={`${chipCls} ${tool === 'area' ? 'text-accent-500 border-accent-500/40' : ''}`}>
               <Pentagon size={13} />
               {t(lang, 'measureArea')}
+            </button>
+            <button onClick={() => setReportOpen(true)} className={chipCls}>
+              <FileText size={13} />
+              {t(lang, 'mapReport')}
             </button>
             {tool !== 'none' && draft.length > 0 && (
               <button onClick={() => setDraft((p) => p.slice(0, -1))} className={chipCls}>
@@ -1270,6 +1343,8 @@ export function GeoPage() {
           </button>
         </div>
       </Modal>
+
+      <MapReportPanel open={reportOpen} onClose={() => setReportOpen(false)} getScene={getReportScene} />
 
       <ConfirmDialog
         open={!!pendingDelete}
