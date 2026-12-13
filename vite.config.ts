@@ -72,12 +72,6 @@ export default defineConfig({
               options: { cacheName: "tiu-assets" },
             },
             {
-              urlPattern: ({ url }) =>
-                url.hostname === "fonts.googleapis.com" || url.hostname === "fonts.gstatic.com",
-              handler: "StaleWhileRevalidate",
-              options: { cacheName: "tiu-fonts" },
-            },
-            {
               // Map tiles already viewed stay available without internet.
               urlPattern: ({ url }) => url.hostname.endsWith("tile.openstreetmap.org"),
               handler: "CacheFirst",

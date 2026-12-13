@@ -10,6 +10,7 @@ import {
   canvasToPngBlob,
   composeReportCanvas,
   downloadBlob,
+  ensureReportFonts,
   sanitizeMapReportSettings,
   type MapReportSettings,
   type MapReportToggleKey,
@@ -155,25 +156,30 @@ export function MapReportPanel({
   }
 
   // Live preview: recompose whenever settings or the captured scene change.
+  // Redraws once bundled fonts arrive so canvas text uses Cairo/Inter.
   useEffect(() => {
     const canvas = previewRef.current;
     if (!open || !scene || !canvas) return;
-    try {
-      composeReportCanvas(
-        scene,
-        {
-          lang,
-          settings,
-          header: headerFor(settings),
-          scale: Math.min(1, 760 / Math.max(1, scene.width)),
-          tableTitle: t(lang, "mapReportPoints"),
-          tableMoreLabel: t(lang, "mapReportMore"),
-        },
-        canvas,
-      );
-    } catch {
-      /* preview is best-effort; export surfaces real errors */
-    }
+    const draw = () => {
+      try {
+        composeReportCanvas(
+          scene,
+          {
+            lang,
+            settings,
+            header: headerFor(settings),
+            scale: Math.min(1, 760 / Math.max(1, scene.width)),
+            tableTitle: t(lang, "mapReportPoints"),
+            tableMoreLabel: t(lang, "mapReportMore"),
+          },
+          canvas,
+        );
+      } catch {
+        /* preview is best-effort; export surfaces real errors */
+      }
+    };
+    draw();
+    void ensureReportFonts().then(draw);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, scene, settings, lang]);
 
@@ -182,6 +188,7 @@ export function MapReportPanel({
     setExporting(true);
     setErrorKey(null);
     try {
+      await ensureReportFonts();
       const canvas = composeReportCanvas(scene, {
         lang,
         settings,
