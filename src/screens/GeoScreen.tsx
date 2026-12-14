@@ -50,6 +50,7 @@ import {
   releaseAllMarkerPhotoUrls,
   resolveMarkerPhotoUrl,
 } from '@/lib/markerPhotos';
+import { renderHeatToCanvas, sampleHeatPoints } from '@/lib/heat';
 import {
   MapCaptureError,
   niceScaleBar,
@@ -449,6 +450,53 @@ export function GeoPage() {
     };
   }, [data.bookmarks, data.geoFolders, vis.markers, tool, mapReady, mutate, settings.timeline]);
 
+  // Heatmap overlay: a half-resolution canvas (pointer-events none, below
+  // the marker pane) redrawn on pan/zoom end. Points are the same visible
+  // bookmarks as the markers (folders + timeline respected); nothing stored.
+  useEffect(() => {
+    const container = containerRef.current;
+    const map = mapRef.current;
+    if (!container || !map || vis.heatmap !== true) return;
+    if (typeof map.latLngToContainerPoint !== 'function') return;
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('data-heat', 'true');
+    canvas.style.cssText =
+      'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:450;';
+    container.appendChild(canvas);
+    let raf = 0;
+    const draw = () => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (!w || !h) return;
+      const scale = 0.5;
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const visible = sampleHeatPoints(
+        data.bookmarks.filter(
+          (b) => isVisible(b, data.geoFolders) && bookmarkInTimeline(b, settings.timeline),
+        ),
+      );
+      const pts = visible.map((b) => {
+        const p = map.latLngToContainerPoint([b.lat, b.lng]);
+        return { x: p.x * scale, y: p.y * scale };
+      });
+      renderHeatToCanvas(ctx, pts, canvas.width, canvas.height, 42 * scale);
+    };
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(draw);
+    };
+    draw();
+    map.on('moveend zoomend resize', schedule);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (typeof map.off === 'function') map.off('moveend zoomend resize', schedule);
+      canvas.remove();
+    };
+  }, [vis.heatmap, data.bookmarks, data.geoFolders, settings.timeline, mapReady]);
+
   // Saved routes
   useEffect(() => {
     const g = layers.current?.routes;
@@ -752,6 +800,17 @@ export function GeoPage() {
           if (img.naturalWidth > 0) photoImages.set(b.id, img);
         }),
     );
+    if (settings.visibility.heatmap === true) {
+      const heatPts = sampleHeatPoints(
+        data.bookmarks.filter(
+          (b) => isVisible(b, data.geoFolders) && bookmarkInTimeline(b, settings.timeline),
+        ),
+      ).map((b) => {
+        const p = map.latLngToContainerPoint([b.lat, b.lng]);
+        return { x: p.x, y: p.y };
+      });
+      renderHeatToCanvas(ctx, heatPts, container.clientWidth, container.clientHeight, 42);
+    }
     const points = drawLeafletOverlays(
       ctx,
       map,
@@ -956,6 +1015,7 @@ export function GeoPage() {
     ['routes', 'layerRoutes'],
     ['polygons', 'layerPolygons'],
     ['tunisiaOverlay', 'layerTunisia'],
+    ['heatmap', 'layerHeatmap'],
   ];
 
   return (

@@ -1638,6 +1638,60 @@ describe("Geo3D timeline filtering", () => {
   });
 });
 
+describe("Geo3D heatmap layer", () => {
+  it("adds the native heatmap layer hidden by default and feeds it timeline-filtered points when enabled", async () => {
+    const bm = (id: string, lat: number, eventDate?: string) => ({
+      id,
+      name: id,
+      lat,
+      lng: 10.18,
+      zoom: 12,
+      note: "",
+      createdAt: 0,
+      updatedAt: 0,
+      ...(eventDate ? { eventDate } : {}),
+    });
+
+    // Default (heatmap flag absent): layer exists but stays invisible.
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      bookmarks: [bm("bm_dec", 36.8, "2026-12-20")],
+    });
+    const map1 = await renderReady();
+    const style1 = (map1 as unknown as { opts: { style: { layers: Array<{ id: string; type: string }> } } }).opts.style;
+    expect(style1.layers.some((l) => l.id === "heatmap" && l.type === "heatmap")).toBe(true);
+    expect(
+      mocks.state.layoutCalls.some(
+        (c) => c[0] === "heatmap" && c[1] === "visibility" && c[2] === "none",
+      ),
+    ).toBe(true);
+    act(() => {
+      lastUnmount?.();
+    });
+
+    // Enabled + timeline Dec 2026: only the December point feeds the source.
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      bookmarks: [bm("bm_dec", 36.8, "2026-12-20"), bm("bm_nov", 36.81, "2026-11-05"), bm("bm_none", 36.82)],
+      geoSettings: {
+        ...makeData().geoSettings,
+        visibility: { ...makeData().geoSettings.visibility, heatmap: true },
+        timeline: { enabled: true, year: 2026, month: 12 },
+      },
+    });
+    const map2 = await renderReady();
+    await waitFor(() =>
+      expect(
+        mocks.state.layoutCalls.some(
+          (c) => c[0] === "heatmap" && c[1] === "visibility" && c[2] === "visible",
+        ),
+      ).toBe(true),
+    );
+    const heatData = map2.sources["heatpts"] as { features: unknown[] } | undefined;
+    expect(heatData?.features).toHaveLength(1);
+  });
+});
+
 describe("Geo3D marker customization", () => {
   it("renders the photo inside the DOM marker at the configured size", async () => {
     const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo-3d");

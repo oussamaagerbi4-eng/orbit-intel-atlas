@@ -173,6 +173,8 @@ export interface GeoLayerVisibility {
   delegations?: boolean | undefined;
   /** Optional 3D buildings layer (undefined = OFF; unlike the flags above). */
   buildings?: boolean | undefined;
+  /** Optional heatmap layer over visible bookmarks (undefined = OFF). */
+  heatmap?: boolean | undefined;
 }
 
 /** Last 3D-map camera position, restored when returning to Geo3D. Center is [lng, lat]. */

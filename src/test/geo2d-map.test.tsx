@@ -144,6 +144,10 @@ const mocks = vi.hoisted(() => {
     on(ev: string, cb: unknown) {
       this.handlers[ev] = cb;
     }
+    off() {}
+    latLngToContainerPoint() {
+      return { x: 50, y: 50 };
+    }
     removeLayer() {}
     remove() {}
   }
@@ -525,6 +529,40 @@ describe("Geo2D visibility and folders", () => {
     await waitFor(() => expect(liveMarkers()).toHaveLength(1));
     const html = (liveMarkers()[0]!.options as { icon: { options: { html: string } } }).icon.options.html;
     expect(html).toBeTruthy();
+  });
+
+  it("heatmap overlay canvas appears only when enabled (and respects the timeline)", async () => {
+    const bm = (id: string, eventDate?: string) => ({
+      id, name: id, lat: 36.8, lng: 10.18, zoom: 12, note: "", createdAt: 1, updatedAt: 1,
+      ...(eventDate ? { eventDate } : {}),
+    });
+
+    // Disabled by default: no heat canvas in the map container.
+    await renderReady(makeData({ bookmarks: [bm("bm_dec", "2026-12-20")] }));
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+    expect(document.querySelector('canvas[data-heat="true"]')).toBeNull();
+    act(() => {
+      lastUnmount?.();
+    });
+    mocks.state.markers.length = 0;
+    mocks.state.maps.length = 0;
+
+    // Enabled (fresh render with the flag on): overlay canvas is mounted.
+    await renderReady(
+      makeData({
+        bookmarks: [bm("bm_dec", "2026-12-20"), bm("bm_nov", "2026-11-05")],
+        geoSettings: {
+          ...DEFAULT_GEO_SETTINGS,
+          visibility: { ...DEFAULT_GEO_SETTINGS.visibility, heatmap: true },
+          timeline: { enabled: true, year: 2026, month: 12 },
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(document.querySelector('canvas[data-heat="true"]')).not.toBeNull(),
+    );
+    // Only the December marker renders (timeline still applies).
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
   });
 
   it("items without a folder remain visible, as do items in a visible folder", async () => {
