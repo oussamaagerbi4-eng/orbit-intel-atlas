@@ -41,6 +41,12 @@ import { Modal } from '@/components/Modal';
 import { MapReportPanel } from '@/components/MapReportPanel';
 import { LayerManager, type LayerItemRef } from '@/components/LayerManager';
 import { ColorRow } from '@/components/ColorRow';
+import { MarkerPhotoPicker } from '@/components/MarkerPhotoPicker';
+import {
+  cleanupUnusedPhoto,
+  releaseAllMarkerPhotoUrls,
+  resolveMarkerPhotoUrl,
+} from '@/lib/markerPhotos';
 import {
   MapCaptureError,
   niceScaleBar,
@@ -69,6 +75,7 @@ import {
   formatDMS,
   formatDistance,
   effectiveMarkerStyle,
+  markerPhotoHtml,
   markerSvgHtml,
   MARKER_DEFAULT_SIZE,
   MARKER_MAX_SIZE,
@@ -151,6 +158,7 @@ interface MarkerForm {
   icon: MarkerIconId;
   color: string;
   size: number;
+  photoId?: string | undefined;
 }
 
 interface ShapeForm {
@@ -355,39 +363,63 @@ export function GeoPage() {
     map.attributionControl.setPosition(corners.attribution);
   }, [lang, mapReady]);
 
-  // Markers
+  // Release cached photo object URLs when leaving the screen.
+  useEffect(() => {
+    return () => releaseAllMarkerPhotoUrls();
+  }, []);
+
+  // Markers (photo blobs resolve async; a missing blob falls back to the glyph)
   useEffect(() => {
     const g = layers.current?.markers;
-    if (!g) return;
-    g.clearLayers();
-    if (!vis.markers) return;
-    for (const b of data.bookmarks) {
-      if (!isVisible(b, data.geoFolders)) continue;
-      const cat = b.category ?? 'general';
-      const style = effectiveMarkerStyle(b);
-      const m = L.marker([b.lat, b.lng], {
-        draggable: tool === 'none',
-        icon: L.divIcon({
-          className: '',
-          html: markerSvgHtml(style.icon, style.color, false, style.size),
-          iconSize: [style.size, style.size],
-          iconAnchor: [style.size / 2, style.size / 2],
-        }),
-      })
-        .bindTooltip(escapeHtml(b.name), { direction: 'top', offset: [0, -style.size / 2] })
-        .addTo(g);
-      m.on('click', () => {
-        if (toolRef.current !== 'none') return;
-        setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: style.icon, color: style.color, size: style.size });
-      });
-      m.on('dragend', () => {
-        const ll = m.getLatLng();
-        void mutate((d) => ({
-          ...d,
-          bookmarks: d.bookmarks.map((x) => (x.id === b.id ? { ...x, lat: ll.lat, lng: ll.lng, updatedAt: Date.now() } : x)),
-        }));
-      });
+    let cancelled = false;
+    if (g) {
+      g.clearLayers();
+      if (vis.markers) {
+        const visibleBookmarks = data.bookmarks.filter((b) => isVisible(b, data.geoFolders));
+        void (async () => {
+          const urls = new Map<string, string | null>();
+          await Promise.all(
+            visibleBookmarks.map(async (b) => {
+              if (b.photoId) urls.set(b.id, await resolveMarkerPhotoUrl(b.photoId));
+            }),
+          );
+          if (cancelled || !layers.current?.markers) return;
+          const group = layers.current.markers;
+          for (const b of visibleBookmarks) {
+            const cat = b.category ?? 'general';
+            const style = effectiveMarkerStyle(b);
+            const photoUrl = urls.get(b.id) ?? null;
+            const m = L.marker([b.lat, b.lng], {
+              draggable: tool === 'none',
+              icon: L.divIcon({
+                className: '',
+                html: photoUrl
+                  ? markerPhotoHtml(photoUrl, style.size, false, style.color)
+                  : markerSvgHtml(style.icon, style.color, false, style.size),
+                iconSize: [style.size, style.size],
+                iconAnchor: [style.size / 2, style.size / 2],
+              }),
+            })
+              .bindTooltip(escapeHtml(b.name), { direction: 'top', offset: [0, -style.size / 2] })
+              .addTo(group);
+            m.on('click', () => {
+              if (toolRef.current !== 'none') return;
+              setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: style.icon, color: style.color, size: style.size, photoId: b.photoId });
+            });
+            m.on('dragend', () => {
+              const ll = m.getLatLng();
+              void mutate((d) => ({
+                ...d,
+                bookmarks: d.bookmarks.map((x) => (x.id === b.id ? { ...x, lat: ll.lat, lng: ll.lng, updatedAt: Date.now() } : x)),
+              }));
+            });
+          }
+        })();
+      }
     }
+    return () => {
+      cancelled = true;
+    };
   }, [data.bookmarks, data.geoFolders, vis.markers, tool, mapReady, mutate]);
 
   // Saved routes
@@ -552,7 +584,7 @@ export function GeoPage() {
       const style = effectiveMarkerStyle(b);
       setMarkerForm({
         id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note,
-        category: cat, icon: style.icon, color: style.color, size: style.size,
+        category: cat, icon: style.icon, color: style.color, size: style.size, photoId: b.photoId,
       });
     } else if (ref.kind === 'route') {
       setTool('none');
@@ -631,13 +663,17 @@ export function GeoPage() {
     if (!f || !f.name.trim()) return;
     const now = Date.now();
     if (f.id) {
+      const previousPhotoId = data.bookmarks.find((x) => x.id === f.id)?.photoId;
       const saved = await mutate((d) => ({
         ...d,
         bookmarks: d.bookmarks.map((x) =>
-          x.id === f.id ? { ...x, name: f.name.trim(), note: f.note, category: f.category, icon: f.icon, color: f.color, iconSize: f.size, updatedAt: now } : x
+          x.id === f.id ? { ...x, name: f.name.trim(), note: f.note, category: f.category, icon: f.icon, color: f.color, iconSize: f.size, photoId: f.photoId, updatedAt: now } : x
         ),
       }));
       if (!saved) return;
+      if (previousPhotoId && previousPhotoId !== f.photoId) {
+        void cleanupUnusedPhoto(previousPhotoId, data.bookmarks, f.id);
+      }
     } else {
       const b: MapBookmark = {
         id: uid('bm'),
@@ -651,6 +687,7 @@ export function GeoPage() {
         icon: f.icon,
         color: f.color,
         iconSize: f.size,
+        photoId: f.photoId,
         updatedAt: now,
       };
       const saved = await mutate((d) => ({ ...d, bookmarks: [...d.bookmarks, b] }));
@@ -671,6 +708,23 @@ export function GeoPage() {
     const baseCanvas = captureLeafletBaseCanvas(map, container);
     const ctx = baseCanvas.getContext('2d');
     if (!ctx) throw new MapCaptureError('Canvas 2D context unavailable');
+    const photoImages = new Map<string, HTMLImageElement>();
+    await Promise.all(
+      data.bookmarks
+        .filter((b) => b.photoId)
+        .map(async (b) => {
+          const url = await resolveMarkerPhotoUrl(b.photoId!);
+          if (!url) return;
+          const img = new Image();
+          img.src = url;
+          try {
+            await img.decode();
+          } catch {
+            return;
+          }
+          if (img.naturalWidth > 0) photoImages.set(b.id, img);
+        }),
+    );
     const points = drawLeafletOverlays(
       ctx,
       map,
@@ -685,6 +739,7 @@ export function GeoPage() {
       lang,
       settings.distanceUnit,
       settings.areaUnit,
+      photoImages,
     );
     const legend: ReportLegendEntry[] = [];
     const seenLegend = new Set<string>();
@@ -717,17 +772,25 @@ export function GeoPage() {
     };
   }
 
-  function confirmRemoveItem() {
+  async function confirmRemoveItem() {
     const pending = pendingDelete;
     if (!pending) return;
     setPendingDelete(null);
     const { kind, id } = pending;
+    const removedPhotoId =
+      kind === 'bookmarks' ? data.bookmarks.find((x) => x.id === id)?.photoId : undefined;
     if (kind === 'routes' && editingRouteId === id) setEditingRouteId(null);
-    void mutate((d) => {
+    await mutate((d) => {
       if (kind === 'bookmarks') return { ...d, bookmarks: d.bookmarks.filter((x) => x.id !== id) };
       if (kind === 'routes') return { ...d, routes: d.routes.filter((x) => x.id !== id) };
       return { ...d, polygons: d.polygons.filter((x) => x.id !== id) };
     });
+    if (removedPhotoId) {
+      await cleanupUnusedPhoto(
+        removedPhotoId,
+        data.bookmarks.filter((x) => x.id !== id),
+      );
+    }
   }
 
   // --- Routes / zones ---
@@ -1139,7 +1202,7 @@ export function GeoPage() {
                       </button>
                       <button
                         onClick={() =>
-                          setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: effectiveMarkerStyle(b).icon, color: effectiveMarkerStyle(b).color, size: effectiveMarkerStyle(b).size })
+                          setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: effectiveMarkerStyle(b).icon, color: effectiveMarkerStyle(b).color, size: effectiveMarkerStyle(b).size, photoId: b.photoId })
                         }
                         className="p-1.5 text-surface-400 hover:text-accent-500"
                         aria-label={t(lang, 'edit')}
@@ -1269,6 +1332,10 @@ export function GeoPage() {
               placeholder={t(lang, 'geoNote')}
               rows={2}
               className={fieldCls}
+            />
+            <MarkerPhotoPicker
+              photoId={markerForm.photoId}
+              onChange={(pid) => setMarkerForm({ ...markerForm, photoId: pid })}
             />
             <label className="block text-xs text-surface-400">
               {t(lang, 'geoCategory')}

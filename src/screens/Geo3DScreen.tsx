@@ -44,6 +44,7 @@ import {
   formatDMS,
   effectiveMarkerStyle,
   haversineDistance,
+  markerPhotoHtml,
   markerSvgHtml,
   parseCoordinates,
   polygonAreaSqMeters,
@@ -73,6 +74,12 @@ import { MapReportPanel } from "@/components/MapReportPanel";
 import { LayerManager } from "@/components/LayerManager";
 import { ColorRow } from "@/components/ColorRow";
 import { MarkerSizeControl } from "@/components/MarkerSizeControl";
+import { MarkerPhotoPicker } from "@/components/MarkerPhotoPicker";
+import {
+  cleanupUnusedPhoto,
+  releaseAllMarkerPhotoUrls,
+  resolveMarkerPhotoUrl,
+} from "@/lib/markerPhotos";
 import {
   MapCaptureError,
   niceScaleBar,
@@ -1308,6 +1315,10 @@ export function Geo3DPage() {
   }
 
   function removeItem(ref: FeatureRef) {
+    const removedPhotoId =
+      ref.kind === "marker"
+        ? data.bookmarks.find((x) => x.id === ref.id)?.photoId
+        : undefined;
     void mutate((d) => ({
       ...d,
       bookmarks: ref.kind === "marker" ? d.bookmarks.filter((x) => x.id !== ref.id) : d.bookmarks,
@@ -1316,6 +1327,7 @@ export function Geo3DPage() {
       circles: ref.kind === "circle" ? d.circles.filter((x) => x.id !== ref.id) : d.circles,
     }));
     if (selected?.id === ref.id) selectFeature(null);
+    if (removedPhotoId) void cleanupUnusedPhoto(removedPhotoId, data.bookmarks, ref.id);
   }
 
   function setBaseLayer(b: MapBaseLayer) {
@@ -1499,39 +1511,62 @@ export function Geo3DPage() {
     if (selected && !sel) setSelected(null);
   }, [selected, sel]);
 
-  // --- Markers ------------------------------------------------------------
+  // Release cached photo object URLs when leaving the screen.
+  useEffect(() => {
+    return () => releaseAllMarkerPhotoUrls();
+  }, []);
+
+  // --- Markers (photo blobs resolve async; missing blob falls back to glyph) ---
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady) return;
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current.clear();
-    if (!vis.markers) return;
-    for (const b of data.bookmarks) {
-      if (!isVisible(b, folders)) continue;
-      const isSel = selected?.kind === "marker" && selected.id === b.id;
-      const el = document.createElement("div");
-      el.style.cursor = "pointer";
-      const ms = effectiveMarkerStyle(b);
-      el.innerHTML = markerSvgHtml(ms.icon, ms.color, isSel, ms.size);
-      el.title = b.name;
-      el.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (live.current.tool === "none") selectFeature({ kind: "marker", id: b.id });
-      });
-      const marker = new maplibregl.Marker({ element: el, draggable: isSel })
-        .setLngLat([b.lng, b.lat])
-        .addTo(map);
-      marker.on("dragend", () => {
-        const p = marker.getLngLat();
-        void mutate((d) => ({
-          ...d,
-          bookmarks: d.bookmarks.map((x) =>
-            x.id === b.id ? { ...x, lat: p.lat, lng: p.lng, updatedAt: Date.now() } : x,
-          ),
-        }));
-      });
-      markersRef.current.set(b.id, marker);
+    let cancelled = false;
+    if (map && mapReady) {
+      markersRef.current.forEach((m) => m.remove());
+      markersRef.current.clear();
+      if (vis.markers) {
+        const visibleBookmarks = data.bookmarks.filter((b) => isVisible(b, folders));
+        void (async () => {
+          const urls = new Map<string, string | null>();
+          await Promise.all(
+            visibleBookmarks.map(async (b) => {
+              if (b.photoId) urls.set(b.id, await resolveMarkerPhotoUrl(b.photoId));
+            }),
+          );
+          if (cancelled || mapRef.current !== map) return;
+          for (const b of visibleBookmarks) {
+            const isSel = selected?.kind === "marker" && selected.id === b.id;
+            const el = document.createElement("div");
+            el.style.cursor = "pointer";
+            const ms = effectiveMarkerStyle(b);
+            const photoUrl = urls.get(b.id) ?? null;
+            el.innerHTML = photoUrl
+              ? markerPhotoHtml(photoUrl, ms.size, isSel, ms.color)
+              : markerSvgHtml(ms.icon, ms.color, isSel, ms.size);
+            el.title = b.name;
+            el.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              if (live.current.tool === "none") selectFeature({ kind: "marker", id: b.id });
+            });
+            const marker = new maplibregl.Marker({ element: el, draggable: isSel })
+              .setLngLat([b.lng, b.lat])
+              .addTo(map);
+            marker.on("dragend", () => {
+              const p = marker.getLngLat();
+              void mutate((d) => ({
+                ...d,
+                bookmarks: d.bookmarks.map((x) =>
+                  x.id === b.id ? { ...x, lat: p.lat, lng: p.lng, updatedAt: Date.now() } : x,
+                ),
+              }));
+            });
+            markersRef.current.set(b.id, marker);
+          }
+        })();
+      }
     }
+    return () => {
+      cancelled = true;
+    };
   }, [data.bookmarks, folders, vis.markers, selected, mapReady, mutate, selectFeature]);
 
   // --- Vertex / radius handles (editing) ----------------------------------
@@ -1951,6 +1986,16 @@ export function Geo3DPage() {
           }
           placeholder={t(lang, "geoNote")}
         />
+        {selected.kind === "marker" && (
+          <MarkerPhotoPicker
+            photoId={it.photoId}
+            onChange={(pid) => {
+              const old = it.photoId;
+              patchItem(selected, { photoId: pid });
+              if (old && old !== pid) void cleanupUnusedPhoto(old, data.bookmarks, selected.id);
+            }}
+          />
+        )}
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs text-surface-400">
             {t(lang, "geoCategory")}

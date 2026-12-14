@@ -24,6 +24,7 @@ import {
   planFolderDelete,
   reassignItemsOnFolderDelete,
 } from "@/lib/geoFolders";
+import { cleanupUnusedPhoto } from "@/lib/markerPhotos";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Sheet } from "./Sheet";
 
@@ -170,7 +171,13 @@ export function LayerManager({
           : ref.kind === "zone"
             ? "polygons"
             : "circles";
+    const removedPhotoId =
+      ref.kind === "marker"
+        ? data.bookmarks.find((x) => x.id === ref.id)?.photoId
+        : undefined;
     void mutate((d) => ({ ...d, [key]: d[key].filter((item) => item.id !== ref.id) }));
+    // Delete the photo blob only when no other marker still references it.
+    if (removedPhotoId) void cleanupUnusedPhoto(removedPhotoId, data.bookmarks, ref.id);
   }
 
   function confirmDeleteFolder() {

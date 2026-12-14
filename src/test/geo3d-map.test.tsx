@@ -261,6 +261,7 @@ const storeMocks = vi.hoisted(() => ({
   saveAppData: vi.fn(),
   listStoredFiles: vi.fn(),
   saveStoredFiles: vi.fn(),
+  retrieveFileBlob: vi.fn(),
   downloadOfflinePack: vi.fn(),
   getOfflineTileStats: vi.fn(),
   getOfflineStorageStats: vi.fn(),
@@ -289,6 +290,7 @@ vi.mock("@/lib/fileService", async (importOriginal) => {
     ...actual,
     listStoredFiles: storeMocks.listStoredFiles,
     saveStoredFiles: storeMocks.saveStoredFiles,
+    retrieveFileBlob: storeMocks.retrieveFileBlob,
   };
 });
 
@@ -375,6 +377,7 @@ beforeEach(() => {
   storeMocks.saveAppData.mockResolvedValue(undefined);
   storeMocks.listStoredFiles.mockResolvedValue([]);
   storeMocks.saveStoredFiles.mockResolvedValue(undefined);
+  storeMocks.retrieveFileBlob.mockResolvedValue(new Blob(["fake-jpeg"], { type: "image/jpeg" }));
   storeMocks.downloadOfflinePack.mockResolvedValue({
     ok: true,
     saved: 1,
@@ -1578,6 +1581,37 @@ describe("Geo3D Phase B: legacy camera migration and DEM diagnostics", () => {
 });
 
 describe("Geo3D marker customization", () => {
+  it("renders the photo inside the DOM marker at the configured size", async () => {
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo-3d");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      bookmarks: [
+        {
+          id: "bm_photo3d",
+          name: "Photo3D",
+          lat: 36.8,
+          lng: 10.18,
+          zoom: 12,
+          note: "",
+          createdAt: 0,
+          updatedAt: 0,
+          iconSize: 44,
+          photoId: "f_photo3d",
+        },
+      ],
+    });
+    await renderReady();
+    await waitFor(() => {
+      const htmls = mocks.state.markers.map((m) =>
+        String((m.element as HTMLElement | undefined)?.innerHTML ?? ""),
+      );
+      expect(htmls.some((h) => h.includes("<img") && h.includes("blob:photo-3d"))).toBe(true);
+      expect(htmls.some((h) => h.includes("width:44px"))).toBe(true);
+    });
+    createObjectURL.mockRestore();
+  });
+
   it("changing category preserves icon/color/size; size slider commits on release", async () => {
     storeMocks.loadAppData.mockResolvedValue({
       ...makeData(),

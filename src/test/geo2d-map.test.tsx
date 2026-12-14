@@ -190,6 +190,7 @@ const storeMocks = vi.hoisted(() => ({
   saveAppData: vi.fn(),
   listStoredFiles: vi.fn(),
   saveStoredFiles: vi.fn(),
+  retrieveFileBlob: vi.fn(),
 }));
 
 vi.mock("@/lib/dataStore", async (importOriginal) => {
@@ -203,6 +204,7 @@ vi.mock("@/lib/fileService", async (importOriginal) => {
     ...actual,
     listStoredFiles: storeMocks.listStoredFiles,
     saveStoredFiles: storeMocks.saveStoredFiles,
+    retrieveFileBlob: storeMocks.retrieveFileBlob,
   };
 });
 
@@ -291,6 +293,7 @@ beforeEach(() => {
   storeMocks.saveAppData.mockResolvedValue(undefined);
   storeMocks.listStoredFiles.mockResolvedValue([]);
   storeMocks.saveStoredFiles.mockResolvedValue(undefined);
+  storeMocks.retrieveFileBlob.mockResolvedValue(new Blob(["fake-jpeg"], { type: "image/jpeg" }));
 });
 
 describe("Geo2D circle rendering", () => {
@@ -408,6 +411,32 @@ describe("Geo2D visibility and folders", () => {
     ).icon.options;
     expect(iconOpts.iconSize).toEqual([48, 48]);
     expect(iconOpts.iconAnchor).toEqual([24, 24]);
+  });
+
+  it("renders a photo marker at its configured size when the blob resolves", async () => {
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo-1");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    await renderReady(
+      makeData({
+        bookmarks: [
+          {
+            id: "bm_photo", name: "Photo", lat: 36.8, lng: 10.18, zoom: 12, note: "",
+            createdAt: 1, updatedAt: 1, iconSize: 48, photoId: "f_photo",
+          },
+        ],
+      }),
+    );
+    await waitFor(() => {
+      const opts = (
+        liveMarkers()[0]?.options as
+          | { icon: { options: { html: string; iconSize: number[] } } }
+          | undefined
+      )?.icon.options;
+      expect(opts?.html).toContain("<img");
+      expect(opts?.html).toContain("blob:photo-1");
+      expect(opts?.iconSize).toEqual([48, 48]);
+    });
+    createObjectURL.mockRestore();
   });
 
   it("changing category in the marker modal preserves icon, color and size", async () => {

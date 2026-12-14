@@ -88,6 +88,8 @@ export interface MapBookmark {
   color?: string;
   /** Optional/additive marker diameter in px (16–72, default 28); older records omit it. */
   iconSize?: number | undefined;
+  /** Optional/additive StoredFile id of the marker photo (local blob); absent = glyph marker. */
+  photoId?: string | undefined;
   updatedAt?: number;
   /** Folder in the 3D workspace ("My Places" style). */
   folderId?: string;
@@ -285,6 +287,9 @@ function sanitizeBookmark(b: MapBookmark): MapBookmark {
   else out.iconSize = size;
   if (out.icon !== undefined && !MARKER_ICONS.includes(out.icon)) delete out.icon;
   if (out.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(out.color)) delete out.color;
+  if (out.photoId !== undefined && (typeof out.photoId !== "string" || !out.photoId)) {
+    delete out.photoId;
+  }
   return out;
 }
 

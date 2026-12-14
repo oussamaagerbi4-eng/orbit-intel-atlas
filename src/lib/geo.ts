@@ -356,6 +356,17 @@ export function markerSvgHtml(icon: MarkerIconId, color: string, selected = fals
   </div>`;
 }
 
+/** Builds circular photo-marker HTML (object URL crop) for Leaflet/MapLibre DOM markers. */
+export function markerPhotoHtml(url: string, size: number, selected = false, color = '#22d3ee'): string {
+  const safeSize = sanitizeMarkerSize(size) ?? MARKER_DEFAULT_SIZE;
+  const safeColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#22d3ee';
+  const safeUrl = url.replace(/["<>&]/g, '');
+  const ring = selected ? `0 0 0 4px ${safeColor}55, 0 0 14px ${safeColor}` : `0 2px 8px rgba(0,0,0,0.45)`;
+  return `<div style="width:${safeSize}px;height:${safeSize}px;border-radius:50%;overflow:hidden;border:2px solid #0b1220;box-shadow:${ring};background:${safeColor};">
+    <img src="${safeUrl}" alt="" style="width:100%;height:100%;object-fit:cover;display:block;" />
+  </div>`;
+}
+
 export function routeDashArray(style: 'solid' | 'dashed' | 'dotted'): string | undefined {
   if (style === 'dashed') return '10 6';
   if (style === 'dotted') return '2 6';

@@ -121,6 +121,7 @@ export function drawLeafletOverlays(
   lang: Lang,
   distanceUnit: DistanceUnitPreference = "auto",
   areaUnit: AreaUnitPreference = "auto",
+  photoImages?: Map<string, HTMLImageElement>,
 ): ReportPoint[] {
   const size = map.getSize();
   const points: ReportPoint[] = [];
@@ -230,18 +231,46 @@ export function drawLeafletOverlays(
       const ms = effectiveMarkerStyle(b);
       const color = ms.color;
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, ms.size / 2, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = "#ffffff";
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, Math.max(2, Math.round((ms.size * 3) / 28)), 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
-      ctx.restore();
+      const photoImg = photoImages?.get(b.id);
+      if (photoImg) {
+        // Circular photo crop at the marker's configured size.
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, ms.size / 2, 0, Math.PI * 2);
+        ctx.clip();
+        const side = Math.min(photoImg.naturalWidth, photoImg.naturalHeight);
+        ctx.drawImage(
+          photoImg,
+          (photoImg.naturalWidth - side) / 2,
+          (photoImg.naturalHeight - side) / 2,
+          side,
+          side,
+          p.x - ms.size / 2,
+          p.y - ms.size / 2,
+          ms.size,
+          ms.size,
+        );
+        ctx.restore();
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, ms.size / 2, 0, Math.PI * 2);
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, ms.size / 2, 0, Math.PI * 2);
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(2, Math.round((ms.size * 3) / 28)), 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+        ctx.restore();
+      }
       points.push({
         x: p.x,
         y: p.y,

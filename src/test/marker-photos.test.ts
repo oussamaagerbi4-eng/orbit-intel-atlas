@@ -1,0 +1,195 @@
+import "fake-indexeddb/auto";
+import { Blob as NodeBlob } from "node:buffer";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { exportBackup, importBackup } from "@/lib/backup";
+import { loadAppData, type MapBookmark } from "@/lib/dataStore";
+import { getDB, getFileBlob, putData } from "@/lib/fileStore";
+import { listStoredFiles, retrieveFileBlob } from "@/lib/fileService";
+import {
+  MAX_MARKER_PHOTO_BYTES,
+  cleanupUnusedPhoto,
+  photoUsedElsewhere,
+  releaseMarkerPhotoUrl,
+  resolveMarkerPhotoUrl,
+  storeMarkerPhoto,
+  validateMarkerPhotoFile,
+} from "@/lib/markerPhotos";
+
+// jsdom's Blob does not survive fake-indexeddb's structured clone; Node's does.
+Object.defineProperty(globalThis, "Blob", { value: NodeBlob, writable: true, configurable: true });
+class TestFileReader {
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  result: string | null = null;
+  readAsDataURL(blob: Blob) {
+    void blob.arrayBuffer().then((buf) => {
+      const bin = Array.from(new Uint8Array(buf), (b) => String.fromCharCode(b)).join("");
+      this.result = `data:${blob.type || "application/octet-stream"};base64,${btoa(bin)}`;
+      this.onload?.();
+    });
+  }
+}
+Object.defineProperty(globalThis, "FileReader", {
+  value: TestFileReader,
+  writable: true,
+  configurable: true,
+});
+
+const jpegBytes = new TextEncoder().encode("fake-jpeg-bytes");
+
+function jpegFile(size = jpegBytes.byteLength): File {
+  const bytes = size === jpegBytes.byteLength ? jpegBytes : new Uint8Array(size).fill(7);
+  // jsdom's File lacks arrayBuffer() here; a Node Blob with a name carries
+  // everything importFile/hashBlob need (size, type, name, arrayBuffer).
+  const blob = new NodeBlob([bytes], { type: "image/jpeg" });
+  Object.defineProperty(blob, "name", { value: "photo.jpg" });
+  return blob as unknown as File;
+}
+
+async function resetDb() {
+  const db = await getDB();
+  await db.clear("files");
+  await db.clear("data");
+}
+
+beforeEach(async () => {
+  await resetDb();
+  vi.restoreAllMocks();
+});
+
+describe("validateMarkerPhotoFile", () => {
+  it("accepts a normal JPEG within the cap", () => {
+    expect(validateMarkerPhotoFile(jpegFile())).toBeUndefined();
+  });
+
+  it("rejects files over 8MB", () => {
+    expect(validateMarkerPhotoFile(jpegFile(MAX_MARKER_PHOTO_BYTES + 1))).toBe("too-large");
+  });
+
+  it("rejects unsupported MIME types", () => {
+    expect(validateMarkerPhotoFile(new File(["x"], "notes.txt", { type: "text/plain" }))).toBe(
+      "unsupported-type",
+    );
+    expect(validateMarkerPhotoFile(new File(["x"], "image.svg", { type: "image/svg+xml" }))).toBe(
+      "unsupported-type",
+    );
+  });
+});
+
+describe("store + resolve + cache", () => {
+  it("stores the blob locally, resolves a cached object URL, and revokes on release", async () => {
+    let counter = 0;
+    const createObjectURL = vi
+      .spyOn(URL, "createObjectURL")
+      .mockImplementation(() => `blob:fake-${++counter}`);
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+
+    const stored = await storeMarkerPhoto(jpegFile());
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) return;
+
+    const url1 = await resolveMarkerPhotoUrl(stored.photoId);
+    const url2 = await resolveMarkerPhotoUrl(stored.photoId);
+    expect(url1).toBe("blob:fake-1");
+    expect(url2).toBe("blob:fake-1");
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+
+    releaseMarkerPhotoUrl(stored.photoId);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:fake-1");
+
+    const url3 = await resolveMarkerPhotoUrl(stored.photoId);
+    expect(url3).toBe("blob:fake-2");
+  });
+
+  it("resolves a missing blob to null (glyph fallback, never a broken image)", async () => {
+    expect(await resolveMarkerPhotoUrl("f_missing")).toBeNull();
+  });
+
+  it("refuses oversized and unsupported files without storing anything", async () => {
+    expect(await storeMarkerPhoto(jpegFile(MAX_MARKER_PHOTO_BYTES + 1))).toEqual({
+      ok: false,
+      reason: "too-large",
+    });
+    expect(await storeMarkerPhoto(new File(["x"], "a.txt", { type: "text/plain" }))).toEqual({
+      ok: false,
+      reason: "unsupported-type",
+    });
+    expect(await listStoredFiles()).toEqual([]);
+  });
+});
+
+describe("shared photo cleanup", () => {
+  it("keeps the blob while another marker uses it, deletes it when unused", async () => {
+    const stored = await storeMarkerPhoto(jpegFile());
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) return;
+    const pid = stored.photoId;
+    const bookmarks: Array<Pick<MapBookmark, "id" | "photoId">> = [
+      { id: "a", photoId: pid },
+      { id: "b", photoId: pid },
+    ];
+
+    expect(photoUsedElsewhere(bookmarks, pid, "a")).toBe(true);
+    // Removing marker A keeps the blob: marker B still references it.
+    await cleanupUnusedPhoto(pid, bookmarks, "a");
+    expect(await retrieveFileBlob(pid)).not.toBeNull();
+
+    // Once no bookmark references it, the blob is deleted.
+    await cleanupUnusedPhoto(pid, [], undefined);
+    expect(await retrieveFileBlob(pid)).toBeNull();
+    expect(await listStoredFiles()).toEqual([]);
+  });
+});
+
+describe("backup round-trip with marker photos (real IndexedDB)", () => {
+  it("export → wipe → restore re-links photoId to the same bytes; old backups still load", async () => {
+    const stored = await storeMarkerPhoto(jpegFile());
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) return;
+    const photoId = stored.photoId;
+
+    await putData("appData", {
+      language: "ar",
+      theme: "dark",
+      bookmarks: [
+        {
+          id: "bm_photo",
+          name: "With photo",
+          lat: 36.8,
+          lng: 10.18,
+          zoom: 12,
+          note: "",
+          createdAt: 1,
+          updatedAt: 1,
+          photoId,
+        },
+        {
+          id: "bm_plain",
+          name: "Plain",
+          lat: 36.81,
+          lng: 10.19,
+          zoom: 12,
+          note: "",
+          createdAt: 2,
+          updatedAt: 2,
+        },
+      ],
+    });
+
+    const json = await (await exportBackup()).text();
+    expect(JSON.parse(json).version).toBe(1);
+
+    await resetDb();
+    expect(await getFileBlob(photoId)).toBeNull();
+
+    await importBackup(json, "full");
+    const restored = await loadAppData();
+    expect(restored.bookmarks.find((b) => b.id === "bm_photo")?.photoId).toBe(photoId);
+    expect(restored.bookmarks.find((b) => b.id === "bm_plain")?.photoId).toBeUndefined();
+
+    const blob = await retrieveFileBlob(photoId);
+    expect(blob).not.toBeNull();
+    expect(Array.from(new Uint8Array(await blob!.arrayBuffer()))).toEqual(Array.from(jpegBytes));
+  });
+});
