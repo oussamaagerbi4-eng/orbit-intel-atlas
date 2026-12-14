@@ -1,12 +1,27 @@
-import { deleteStoredFile, importFile, mimeFor, retrieveFileBlob } from "./fileService";
+import {
+  deleteStoredFile,
+  getStoredFile,
+  hashBlob,
+  listStoredFiles,
+  mimeFor,
+  retrieveFileBlob,
+  saveStoredFiles,
+  type StoredFile,
+} from "./fileService";
+import {
+  deleteFileBlob,
+  estimateStorageUsage,
+  getFileBlob,
+  putFilesAndDataBulk,
+} from "./fileStore";
 import type { MapBookmark } from "./dataStore";
 
 /**
  * Marker photos: local-only image attachments stored as IndexedDB blobs via
  * the existing file service (never base64 in AppData, never network), linked
- * from a bookmark by `photoId`. Same photo content dedupes to one blob via
- * importFile's hash check, so several markers can safely share one photo —
- * cleanup only deletes the blob when no bookmark references it anymore.
+ * from a bookmark by `photoId`. Each stored photo gets its own marker-owned
+ * file record (never deduped onto a user's existing file); cleanup deletes
+ * the blob only when it is marker-owned and no bookmark references it.
  */
 
 export const MAX_MARKER_PHOTO_BYTES = 8 * 1024 * 1024;
@@ -21,7 +36,8 @@ export const MARKER_PHOTO_MIME_TYPES = [
 
 export type MarkerPhotoError = "too-large" | "unsupported-type" | "failed";
 
-export type StoreMarkerPhotoResult = { ok: true; photoId: string } | { ok: false; reason: MarkerPhotoError };
+export type StoreMarkerPhotoResult =
+  { ok: true; photoId: string } | { ok: false; reason: MarkerPhotoError };
 
 /** Validates a picked/captured file before anything is stored. */
 export function validateMarkerPhotoFile(file: {
@@ -38,14 +54,63 @@ export function validateMarkerPhotoFile(file: {
   return undefined;
 }
 
-/** Stores a validated photo blob locally and returns its file id. */
+/**
+ * Stores a validated photo blob locally and returns its file id.
+ *
+ * Deliberately does NOT use importFile: that helper dedupes by content hash
+ * and can return a pre-existing user file, which marker cleanup must never
+ * delete. Every marker photo gets its own freshly-generated file record
+ * (flagged `markerOwned`), written atomically (blob + metadata in one
+ * transaction, mirroring importFile's rollback-on-failure safety), so
+ * cleanup can delete it without ever touching user files — including
+ * photos linked to markers before this ownership flag existed.
+ */
 export async function storeMarkerPhoto(file: File): Promise<StoreMarkerPhotoResult> {
   const invalid = validateMarkerPhotoFile(file);
   if (invalid) return { ok: false, reason: invalid };
   try {
-    const res = await importFile(file, "workspace", null);
-    if (!res.ok || !res.file) return { ok: false, reason: "failed" };
-    return { ok: true, photoId: res.file.id };
+    const existing = await listStoredFiles();
+    try {
+      const { usage, quota } = await estimateStorageUsage();
+      if (quota > 0 && quota - usage < file.size + 1024 * 1024) {
+        return { ok: false, reason: "failed" };
+      }
+    } catch {
+      // Unknown quota: proceed (the atomic write is authoritative).
+    }
+    const hash = await hashBlob(file);
+    const id = `f_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const type = mimeFor(file.name) !== "application/octet-stream" ? mimeFor(file.name) : file.type;
+    const blob = new Blob([file], { type });
+    const rec: StoredFile = {
+      id,
+      name: file.name,
+      size: file.size,
+      type,
+      hash,
+      moduleId: "workspace",
+      folderId: null,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      favorite: false,
+      notes: "",
+      markerOwned: true,
+    };
+    await putFilesAndDataBulk(
+      [{ id, blob, name: file.name }],
+      [{ id: "storedFiles", value: [rec, ...existing] }],
+    );
+    const stored = await getFileBlob(id);
+    if (!stored || stored.size === 0) {
+      try {
+        await saveStoredFiles(existing);
+      } catch {
+        return { ok: false, reason: "failed" };
+      }
+      await deleteFileBlob(id).catch(() => undefined);
+      return { ok: false, reason: "failed" };
+    }
+    return { ok: true, photoId: id };
   } catch {
     return { ok: false, reason: "failed" };
   }
@@ -72,6 +137,11 @@ export async function cleanupUnusedPhoto(
 ): Promise<void> {
   if (!photoId || photoUsedElsewhere(bookmarks, photoId, excludeId)) return;
   releaseMarkerPhotoUrl(photoId);
+  // Only ever delete marker-owned files. A user file that an older build
+  // linked to a marker via content dedupe (no markerOwned flag) — or any
+  // other pre-existing file — must survive marker cleanup untouched.
+  const rec = await getStoredFile(photoId).catch(() => null);
+  if (!rec?.markerOwned) return;
   await deleteStoredFile(photoId).catch(() => undefined);
 }
 
