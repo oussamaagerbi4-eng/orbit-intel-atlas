@@ -22,7 +22,23 @@ function blobToDataUrl(blob: Blob): Promise<string> {
  * Saves via Capacitor when running natively. Returns true when handled
  * natively (caller must not fall back to an anchor download), false on web.
  */
+declare global {
+  interface Window {
+    electronAPI?: {
+      isElectron?: boolean;
+      saveFile?: (filename: string, base64: string) => Promise<boolean>;
+    };
+  }
+}
+
 export async function saveBlobNative(blob: Blob, filename: string): Promise<boolean> {
+  // Electron (Windows portable): save through the main-process dialog.
+  const electronAPI = typeof window !== "undefined" ? window.electronAPI : undefined;
+  if (electronAPI?.isElectron && electronAPI.saveFile) {
+    const dataUrl = await blobToDataUrl(blob);
+    await electronAPI.saveFile(filename, dataUrl.split(",")[1] ?? "");
+    return true;
+  }
   if (!Capacitor.isNativePlatform()) return false;
   const [{ Filesystem, Directory }, { Share }] = await Promise.all([
     import("@capacitor/filesystem"),

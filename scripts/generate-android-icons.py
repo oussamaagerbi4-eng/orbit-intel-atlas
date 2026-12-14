@@ -173,21 +173,53 @@ def render_splash(w, h):
     return out_rows
 
 
-def write_png(path, w, h, rows):
+def png_bytes(w, h, rows):
     def chunk(tag, data):
         c = struct.pack(">I", len(data)) + tag + data
         return c + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
 
     raw = b"".join(b"\x00" + row for row in rows)
-    png = (
+    return (
         b"\x89PNG\r\n\x1a\n"
         + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(raw, 9))
         + chunk(b"IEND", b"")
     )
+
+
+def write_png(path, w, h, rows):
+    png = png_bytes(w, h, rows)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(png)
     print(f"wrote {path.relative_to(ROOT)} ({w}x{h}, {len(png)} bytes)")
+
+
+def write_ico(path, sizes):
+    """Windows .ico embedding one PNG per size (supported since Vista)."""
+    entries = []
+    offset = 6 + 16 * len(sizes)
+    blobs = []
+    for size in sizes:
+        blob = png_bytes(size, size, render(size, size, sample_icon))
+        blobs.append(blob)
+        entries.append(
+            struct.pack(
+                "<BBBBHHII",
+                size if size < 256 else 0,
+                size if size < 256 else 0,
+                0,
+                0,
+                1,
+                32,
+                len(blob),
+                offset,
+            )
+        )
+        offset += len(blob)
+    ico = struct.pack("<HHH", 0, 1, len(sizes)) + b"".join(entries) + b"".join(blobs)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(ico)
+    print(f"wrote {path.relative_to(ROOT)} ({len(ico)} bytes)")
 
 
 def png_size(path):
@@ -222,6 +254,9 @@ def main():
     for path in sorted(RES.glob("drawable*/splash.png")):
         w, h = png_size(path)
         write_png(path, w, h, render_splash(w, h))
+
+    # Windows .exe icon for the Electron portable build.
+    write_ico(ROOT / "electron/icon.ico", [256, 128, 64, 48, 32, 16])
 
 
 if __name__ == "__main__":
