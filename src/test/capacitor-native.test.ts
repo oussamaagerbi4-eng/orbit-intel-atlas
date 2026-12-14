@@ -74,6 +74,24 @@ describe("saveBlobNative", () => {
   });
 });
 
+describe("Electron save path", () => {
+  it("saves through the preload bridge when running in Electron", async () => {
+    const saveFile = vi.fn(async () => true);
+    window.electronAPI = { isElectron: true, saveFile };
+    try {
+      const handled = await saveBlobNative(
+        new Blob(["hello"], { type: "text/plain" }),
+        "report.png",
+      );
+      expect(handled).toBe(true);
+      expect(saveFile).toHaveBeenCalledWith("report.png", "aGVsbG8=");
+      expect(mocks.writeFile).not.toHaveBeenCalled();
+    } finally {
+      delete window.electronAPI;
+    }
+  });
+});
+
 describe("initCapacitorBackButton", () => {
   it("is a no-op on web", async () => {
     await initCapacitorBackButton();

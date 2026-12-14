@@ -1,0 +1,46 @@
+name: Windows EXE (portable)
+
+# Manual run: Actions tab -> "Windows EXE (portable)" -> Run workflow.
+# Builds the same static bundle as the Android APK and packages it as a
+# self-contained portable x64 .exe (unsigned). Data persists across exe
+# replacements via %APPDATA%/TIU (Electron userData, derived from the
+# fixed app name in electron/main.cjs).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build static web bundle (shared with Android SPA build)
+        env:
+          CAPACITOR_BUILD: "1"
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_PROJECT_ID: ${{ secrets.VITE_SUPABASE_PROJECT_ID }}
+        run: npm run build:android
+
+      - name: Build portable Windows EXE (x64, unsigned)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --win portable --x64
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiu-windows-exe
+          path: dist/*.exe
+          if-no-files-found: error

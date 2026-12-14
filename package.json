@@ -3,6 +3,7 @@
   "private": true,
   "sideEffects": false,
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
@@ -14,7 +15,9 @@
     "test:watch": "vitest",
     "build:android": "CAPACITOR_BUILD=1 vite build",
     "android:sync": "npm run build:android && cap sync android",
-    "android:open": "cap open android"
+    "android:open": "cap open android",
+    "start:electron": "electron electron/main.cjs",
+    "build:electron": "npm run build:android && electron-builder --win portable --x64"
   },
   "overrides": {
     "rolldown": "1.2.1",
@@ -103,6 +106,8 @@
     "@vitejs/plugin-react": "^5.2.0",
     "drizzle-kit": "0.x",
     "drizzle-orm": "0.x",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "eslint": "^9.32.0",
     "eslint-config-prettier": "^10.1.1",
     "eslint-plugin-prettier": "^5.2.6",
@@ -119,5 +124,29 @@
     "vite": "8.1.7",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^4.1.12"
+  },
+  "build": {
+    "appId": "com.tiu.intel",
+    "productName": "TIU",
+    "artifactName": "TIU-Portable.exe",
+    "files": [
+      "electron/main.cjs",
+      "electron/preload.cjs",
+      ".output/public/**",
+      "package.json"
+    ],
+    "win": {
+      "icon": "electron/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "TIU-Portable.exe"
+    },
+    "asar": true
   }
 }
