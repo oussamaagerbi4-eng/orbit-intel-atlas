@@ -90,6 +90,12 @@ export interface MapBookmark {
   iconSize?: number | undefined;
   /** Optional/additive StoredFile id of the marker photo (local blob); absent = glyph marker. */
   photoId?: string | undefined;
+  /** Optional/additive extra marker-owned photo ids (gallery beyond the main photo). */
+  photoIds?: string[] | undefined;
+  /** Optional/additive marker-owned attachment file ids (documents/data). */
+  attachmentIds?: string[] | undefined;
+  /** Optional/additive event date (YYYY-MM-DD) shown in the point detail card/reports. */
+  eventDate?: string | undefined;
   updatedAt?: number;
   /** Folder in the 3D workspace ("My Places" style). */
   folderId?: string;
@@ -274,6 +280,12 @@ function validAreaUnit(v: unknown): AreaUnitPreference {
   return v === 'm2' || v === 'ha' || v === 'km2' ? v : 'auto';
 }
 
+function validEventDate(v: unknown): boolean {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T12:00:00Z`);
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
 /**
  * Repairs persisted marker appearance fields: invalid icon/color are dropped
  * (renderers fall back to category defaults) and iconSize is clamped into
@@ -290,6 +302,18 @@ function sanitizeBookmark(b: MapBookmark): MapBookmark {
   if (out.photoId !== undefined && (typeof out.photoId !== "string" || !out.photoId)) {
     delete out.photoId;
   }
+  for (const key of ["photoIds", "attachmentIds"] as const) {
+    const list = out[key];
+    if (list !== undefined) {
+      if (!Array.isArray(list)) delete out[key];
+      else {
+        const cleaned = [...new Set(list.filter((v) => typeof v === "string" && v.length > 0))];
+        if (cleaned.length > 0) out[key] = cleaned;
+        else delete out[key];
+      }
+    }
+  }
+  if (out.eventDate !== undefined && !validEventDate(out.eventDate)) delete out.eventDate;
   return out;
 }
 

@@ -75,6 +75,7 @@ import { LayerManager } from "@/components/LayerManager";
 import { ColorRow } from "@/components/ColorRow";
 import { MarkerSizeControl } from "@/components/MarkerSizeControl";
 import { MarkerPhotoPicker } from "@/components/MarkerPhotoPicker";
+import { PointDetailSheet } from "@/components/PointDetailSheet";
 import {
   cleanupUnusedPhoto,
   releaseAllMarkerPhotoUrls,
@@ -82,6 +83,7 @@ import {
 } from "@/lib/markerPhotos";
 import {
   MapCaptureError,
+  formatEventDateLabel,
   niceScaleBar,
   type ReportLegendEntry,
   type ReportPoint,
@@ -443,6 +445,7 @@ export function Geo3DPage() {
   const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState<PanelTab>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [cursor, setCursor] = useState<{ lat: number; lng: number; ele: number | null } | null>(
     null,
   );
@@ -1393,6 +1396,7 @@ export function Geo3DPage() {
           lat: b.lat,
           lng: b.lng,
           note: b.note || undefined,
+          dateLabel: b.eventDate ? formatEventDateLabel(b.eventDate, lang) : undefined,
           kind: "marker",
           color: b.color ?? CATEGORY_DEFAULTS[cat].color,
         });
@@ -1545,7 +1549,10 @@ export function Geo3DPage() {
             el.title = b.name;
             el.addEventListener("click", (ev) => {
               ev.stopPropagation();
-              if (live.current.tool === "none") selectFeature({ kind: "marker", id: b.id });
+              if (live.current.tool === "none") {
+                selectFeature({ kind: "marker", id: b.id });
+                setDetailId(b.id);
+              }
             });
             const marker = new maplibregl.Marker({ element: el, draggable: isSel })
               .setLngLat([b.lng, b.lat])
@@ -2039,7 +2046,12 @@ export function Geo3DPage() {
                 aria-label={ic}
                 className={`rounded-full ${it.icon === ic ? "ring-2 ring-accent-500" : "opacity-70"}`}
                 dangerouslySetInnerHTML={{
-                  __html: markerSvgHtml(ic, effectiveMarkerStyle(it).color, false, effectiveMarkerStyle(it).size),
+                  __html: markerSvgHtml(
+                    ic,
+                    effectiveMarkerStyle(it).color,
+                    false,
+                    effectiveMarkerStyle(it).size,
+                  ),
                 }}
               />
             ))}
@@ -2511,6 +2523,10 @@ export function Geo3DPage() {
 
         <MapReportPanel open={reportOpen} onClose={() => setReportOpen(false)} getScene={getReportScene} />
 
+        {detailId && (
+          <PointDetailSheet key={detailId} bookmarkId={detailId} onClose={() => setDetailId(null)} />
+        )}
+
         {/* Side / bottom panel */}
         {tab && (
           <div className="absolute z-20 bottom-0 inset-x-0 max-h-[58%] lg:inset-y-0 lg:right-auto lg:left-0 lg:w-80 lg:max-h-none glass backdrop-blur-xl flex flex-col rounded-t-2xl lg:rounded-none">
@@ -2725,7 +2741,10 @@ export function Geo3DPage() {
               {tab === "layers" && (
                 <>
                   <LayerManager
-                    onSelect={(ref) => selectFeature(ref)}
+                    onSelect={(ref) => {
+                      selectFeature(ref);
+                      if (ref.kind === "marker") setDetailId(ref.id);
+                    }}
                     onZoom={(ref) => zoomTo(ref)}
                   />
                   <div className="grid grid-cols-2 gap-2">

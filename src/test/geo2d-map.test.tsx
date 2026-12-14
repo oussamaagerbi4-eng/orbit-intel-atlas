@@ -191,6 +191,8 @@ const storeMocks = vi.hoisted(() => ({
   listStoredFiles: vi.fn(),
   saveStoredFiles: vi.fn(),
   retrieveFileBlob: vi.fn(),
+  storeMarkerPhoto: vi.fn(),
+  cleanupUnusedOwnedFiles: vi.fn(),
 }));
 
 vi.mock("@/lib/dataStore", async (importOriginal) => {
@@ -205,6 +207,15 @@ vi.mock("@/lib/fileService", async (importOriginal) => {
     listStoredFiles: storeMocks.listStoredFiles,
     saveStoredFiles: storeMocks.saveStoredFiles,
     retrieveFileBlob: storeMocks.retrieveFileBlob,
+  };
+});
+
+vi.mock("@/lib/markerPhotos", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/markerPhotos")>();
+  return {
+    ...actual,
+    storeMarkerPhoto: storeMocks.storeMarkerPhoto,
+    cleanupUnusedOwnedFiles: storeMocks.cleanupUnusedOwnedFiles,
   };
 });
 
@@ -294,6 +305,8 @@ beforeEach(() => {
   storeMocks.listStoredFiles.mockResolvedValue([]);
   storeMocks.saveStoredFiles.mockResolvedValue(undefined);
   storeMocks.retrieveFileBlob.mockResolvedValue(new Blob(["fake-jpeg"], { type: "image/jpeg" }));
+  storeMocks.storeMarkerPhoto.mockResolvedValue({ ok: true, photoId: "f_picked" });
+  storeMocks.cleanupUnusedOwnedFiles.mockResolvedValue(undefined);
 });
 
 describe("Geo2D circle rendering", () => {
@@ -439,6 +452,29 @@ describe("Geo2D visibility and folders", () => {
     createObjectURL.mockRestore();
   });
 
+  it("canceling the create modal cleans up the newly picked photo file", async () => {
+    await renderReady(makeData());
+    const map = mocks.state.maps.at(-1)!;
+    act(() => {
+      (map.handlers["click"] as (e: unknown) => void)({ latlng: { lat: 36.8, lng: 10.18 } });
+    });
+
+    const gallery = await screen.findByLabelText(t("ar", "choosePhoto"));
+    fireEvent.change(gallery, {
+      target: { files: [new File(["x"], "p.jpg", { type: "image/jpeg" })] },
+    });
+    await waitFor(() => expect(storeMocks.storeMarkerPhoto).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "cancel") }));
+    await waitFor(() =>
+      expect(storeMocks.cleanupUnusedOwnedFiles).toHaveBeenCalledWith(
+        ["f_picked"],
+        expect.anything(),
+        undefined,
+      ),
+    );
+  });
+
   it("changing category in the marker modal preserves icon, color and size", async () => {
     await renderReady(
       makeData({
@@ -452,10 +488,14 @@ describe("Geo2D visibility and folders", () => {
     );
     await waitFor(() => expect(liveMarkers()).toHaveLength(1));
     fireEvent.click(screen.getByLabelText(t("ar", "edit")));
+    // Tapping opens the detail sheet; editing happens inside it now.
+    fireEvent.click(await screen.findByText(t("ar", "edit")));
 
     fireEvent.click(screen.getByLabelText(t("ar", "geoCategory")));
     fireEvent.click(await screen.findByRole("option", { name: t("ar", "cat_hq") }));
-    fireEvent.change(screen.getByLabelText(t("ar", "markerSize")), { target: { value: "56" } });
+    const slider = screen.getByLabelText(t("ar", "markerSize"));
+    fireEvent.change(slider, { target: { value: "56" } });
+    fireEvent.pointerUp(slider);
     fireEvent.click(screen.getByRole("button", { name: t("ar", "save") }));
 
     await waitFor(() =>
