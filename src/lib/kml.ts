@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { sanitizeMarkerSize } from './geo';
 import {
   uid,
   type GeoCategory,
@@ -102,6 +103,10 @@ export function exportGeoToKml(params: {
     lines.push(`        <Data name="tiu_category"><value>${escapeXml(cat)}</value></Data>`);
     lines.push(`        <Data name="tiu_icon"><value>${escapeXml(icon)}</value></Data>`);
     lines.push(`        <Data name="tiu_color"><value>${escapeXml(color)}</value></Data>`);
+    const iconSize = sanitizeMarkerSize(m.iconSize);
+    if (iconSize !== undefined) {
+      lines.push(`        <Data name="tiu_icon_size"><value>${iconSize}</value></Data>`);
+    }
     lines.push('      </ExtendedData>');
     lines.push('      <Point>');
     lines.push(`        <coordinates>${m.lng.toFixed(6)},${m.lat.toFixed(6)},0</coordinates>`);
@@ -252,6 +257,7 @@ export function parseKmlText(xmlText: string): KmlImportResult | KmlImportError 
     const category: GeoCategory = rawCat && VALID_CATEGORIES.has(rawCat) ? rawCat : 'general';
     const rawIcon = ext['tiu_icon'] as MarkerIconId | undefined;
     const icon: MarkerIconId = rawIcon && VALID_ICONS.has(rawIcon) ? rawIcon : 'pin';
+    const iconSize = sanitizeMarkerSize(Number(ext['tiu_icon_size']));
     const rawStyle = ext['tiu_style'] as RouteLineStyle | undefined;
     const lineStyle: RouteLineStyle = rawStyle && VALID_STYLES.has(rawStyle) ? rawStyle : 'solid';
 
@@ -280,6 +286,7 @@ export function parseKmlText(xmlText: string): KmlImportResult | KmlImportError 
           category,
           icon,
           color,
+          ...(iconSize !== undefined ? { iconSize } : {}),
           createdAt: now,
           updatedAt: now,
         });

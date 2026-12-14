@@ -1576,3 +1576,51 @@ describe("Geo3D Phase B: legacy camera migration and DEM diagnostics", () => {
     });
   });
 });
+
+describe("Geo3D marker customization", () => {
+  it("changing category preserves icon/color/size; size slider commits on release", async () => {
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      bookmarks: [
+        {
+          id: "bm_custom",
+          name: "Custom3D",
+          lat: 36.8,
+          lng: 10.18,
+          zoom: 12,
+          note: "",
+          createdAt: 0,
+          updatedAt: 0,
+          category: "general",
+          icon: "eye",
+          color: "#ef4444",
+          iconSize: 40,
+        },
+      ],
+    });
+    await renderReady();
+
+    fireEvent.click(screen.getAllByText(t("ar", "g3Places"))[0]!);
+    fireEvent.click(await screen.findByText("Custom3D"));
+
+    // Inspector category change keeps the custom symbol intact.
+    fireEvent.click(await screen.findByLabelText(t("ar", "geoCategory")));
+    fireEvent.click(await screen.findByRole("option", { name: t("ar", "cat_hq") }));
+    await waitFor(() =>
+      expect(ctx.data.bookmarks.find((b) => b.id === "bm_custom")).toMatchObject({
+        category: "hq",
+        icon: "eye",
+        color: "#ef4444",
+        iconSize: 40,
+      }),
+    );
+
+    // Size slider commits on pointer release, not per tick.
+    const slider = screen.getByLabelText(t("ar", "markerSize"));
+    fireEvent.change(slider, { target: { value: "60" } });
+    fireEvent.pointerUp(slider);
+    await waitFor(() =>
+      expect(ctx.data.bookmarks.find((b) => b.id === "bm_custom")?.iconSize).toBe(60),
+    );
+  });
+});

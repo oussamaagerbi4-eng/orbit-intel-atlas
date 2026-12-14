@@ -1,6 +1,6 @@
 import type { Map as LeafletMap, Point as LeafletPoint } from "leaflet";
 import {
-  CATEGORY_DEFAULTS,
+  effectiveMarkerStyle,
   formatArea,
   formatDistance,
   polygonAreaSqMeters,
@@ -227,18 +227,18 @@ export function drawLeafletOverlays(
       if (!isVisible(b, data.folders)) continue;
       const p = project(b.lat, b.lng);
       if (!inView(p.x, p.y)) continue;
-      const cat = b.category ?? "general";
-      const color = b.color ?? CATEGORY_DEFAULTS[cat].color;
+      const ms = effectiveMarkerStyle(b);
+      const color = ms.color;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, ms.size / 2, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
       ctx.lineWidth = 2.5;
       ctx.strokeStyle = "#ffffff";
       ctx.stroke();
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, Math.max(2, Math.round((ms.size * 3) / 28)), 0, Math.PI * 2);
       ctx.fillStyle = "#ffffff";
       ctx.fill();
       ctx.restore();

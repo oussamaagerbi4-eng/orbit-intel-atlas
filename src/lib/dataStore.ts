@@ -10,6 +10,7 @@ import {
   type MapReportSettings,
 } from './mapReport';
 import { sanitizeGeoFolders } from './geoFolders';
+import { MARKER_ICONS, sanitizeMarkerSize } from './geo';
 
 export interface Folder {
   id: string;
@@ -85,6 +86,8 @@ export interface MapBookmark {
   category?: GeoCategory;
   icon?: MarkerIconId;
   color?: string;
+  /** Optional/additive marker diameter in px (16–72, default 28); older records omit it. */
+  iconSize?: number | undefined;
   updatedAt?: number;
   /** Folder in the 3D workspace ("My Places" style). */
   folderId?: string;
@@ -269,11 +272,28 @@ function validAreaUnit(v: unknown): AreaUnitPreference {
   return v === 'm2' || v === 'ha' || v === 'km2' ? v : 'auto';
 }
 
+/**
+ * Repairs persisted marker appearance fields: invalid icon/color are dropped
+ * (renderers fall back to category defaults) and iconSize is clamped into
+ * 16–72px or dropped (-> default 28). All other fields pass through.
+ */
+function sanitizeBookmark(b: MapBookmark): MapBookmark {
+  if (!b || typeof b !== "object") return b;
+  const out = { ...b };
+  const size = sanitizeMarkerSize(b.iconSize);
+  if (size === undefined) delete out.iconSize;
+  else out.iconSize = size;
+  if (out.icon !== undefined && !MARKER_ICONS.includes(out.icon)) delete out.icon;
+  if (out.color !== undefined && !/^#[0-9a-fA-F]{6}$/.test(out.color)) delete out.color;
+  return out;
+}
+
 export async function loadAppData(): Promise<AppData> {
   const stored = await getData<Partial<AppData>>(APP_KEY);
   return {
     ...DEFAULT_DATA,
     ...stored,
+    bookmarks: Array.isArray(stored?.bookmarks) ? stored.bookmarks.map(sanitizeBookmark) : [],
     routes: Array.isArray(stored?.routes) ? stored.routes : [],
     polygons: Array.isArray(stored?.polygons) ? stored.polygons : [],
     circles: Array.isArray(stored?.circles) ? stored.circles : [],

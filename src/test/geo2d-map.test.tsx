@@ -394,6 +394,51 @@ describe("Geo2D visibility and folders", () => {
     expect(liveMarkers()).toHaveLength(0);
   });
 
+  it("renders a marker at its custom iconSize with matching anchor", async () => {
+    await renderReady(
+      makeData({
+        bookmarks: [
+          { id: "bm_big", name: "Big", lat: 36.8, lng: 10.18, zoom: 12, note: "", createdAt: 1, updatedAt: 1, iconSize: 48 },
+        ],
+      }),
+    );
+    await waitFor(() => expect(liveMarkers().length).toBeGreaterThanOrEqual(1));
+    const iconOpts = (
+      liveMarkers()[0]!.options as { icon: { options: { iconSize: number[]; iconAnchor: number[] } } }
+    ).icon.options;
+    expect(iconOpts.iconSize).toEqual([48, 48]);
+    expect(iconOpts.iconAnchor).toEqual([24, 24]);
+  });
+
+  it("changing category in the marker modal preserves icon, color and size", async () => {
+    await renderReady(
+      makeData({
+        bookmarks: [
+          {
+            id: "bm_custom", name: "Custom", lat: 36.8, lng: 10.18, zoom: 12, note: "",
+            createdAt: 1, updatedAt: 1, category: "general", icon: "eye", color: "#ef4444", iconSize: 40,
+          },
+        ],
+      }),
+    );
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+    fireEvent.click(screen.getByLabelText(t("ar", "edit")));
+
+    fireEvent.click(screen.getByLabelText(t("ar", "geoCategory")));
+    fireEvent.click(await screen.findByRole("option", { name: t("ar", "cat_hq") }));
+    fireEvent.change(screen.getByLabelText(t("ar", "markerSize")), { target: { value: "56" } });
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "save") }));
+
+    await waitFor(() =>
+      expect(ctx.data.bookmarks.find((b) => b.id === "bm_custom")).toMatchObject({
+        category: "hq",
+        icon: "eye",
+        color: "#ef4444",
+        iconSize: 56,
+      }),
+    );
+  });
+
   it("items without a folder remain visible, as do items in a visible folder", async () => {
     const visibleFolder = { id: "gf_vis", name: "Visible folder", createdAt: 1 };
     await renderReady(

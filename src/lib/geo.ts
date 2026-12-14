@@ -317,12 +317,42 @@ const ICON_GLYPHS: Record<MarkerIconId, string> = {
   pin: '<circle cx="12" cy="12" r="4" fill="#fff"/>',
 };
 
-/** Builds crisp tactical SVG marker HTML for Leaflet DivIcon. */
-export function markerSvgHtml(icon: MarkerIconId, color: string, selected = false): string {
+export const MARKER_DEFAULT_SIZE = 28;
+export const MARKER_MIN_SIZE = 16;
+export const MARKER_MAX_SIZE = 72;
+
+/** Validates a persisted marker size: finite numbers clamp into range, else undefined. */
+export function sanitizeMarkerSize(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return Math.min(MARKER_MAX_SIZE, Math.max(MARKER_MIN_SIZE, Math.round(value)));
+}
+
+/**
+ * The single source of marker appearance shared by Geo2D, Geo3D and the map
+ * report: category defaults fill any missing/invalid icon/color, and the
+ * size falls back to 28px. Custom values always win over category defaults.
+ */
+export function effectiveMarkerStyle(b: {
+  category?: GeoCategory | undefined;
+  icon?: MarkerIconId | undefined;
+  color?: string | undefined;
+  iconSize?: number | undefined;
+}): { icon: MarkerIconId; color: string; size: number } {
+  const cat = b.category ?? 'general';
+  const def = CATEGORY_DEFAULTS[cat] ?? CATEGORY_DEFAULTS.general;
+  const icon = b.icon && MARKER_ICONS.includes(b.icon) ? b.icon : def.icon;
+  const color = b.color && /^#[0-9a-fA-F]{6}$/.test(b.color) ? b.color : def.color;
+  return { icon, color, size: sanitizeMarkerSize(b.iconSize) ?? MARKER_DEFAULT_SIZE };
+}
+
+/** Builds crisp tactical SVG marker HTML for Leaflet DivIcon / MapLibre DOM markers. */
+export function markerSvgHtml(icon: MarkerIconId, color: string, selected = false, size = MARKER_DEFAULT_SIZE): string {
   const safeColor = /^#[0-9a-fA-F]{6}$/.test(color) ? color : '#22d3ee';
+  const safeSize = sanitizeMarkerSize(size) ?? MARKER_DEFAULT_SIZE;
+  const glyph = Math.max(8, Math.round((safeSize * 15) / 28));
   const ring = selected ? `0 0 0 4px ${safeColor}55, 0 0 14px ${safeColor}` : `0 2px 8px rgba(0,0,0,0.45)`;
-  return `<div style="width:28px;height:28px;border-radius:50%;background:${safeColor};border:2px solid #0b1220;box-shadow:${ring};display:flex;align-items:center;justify-content:center;transition:transform .15s ease;">
-    <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">${ICON_GLYPHS[icon] ?? ICON_GLYPHS.pin}</svg>
+  return `<div style="width:${safeSize}px;height:${safeSize}px;border-radius:50%;background:${safeColor};border:2px solid #0b1220;box-shadow:${ring};display:flex;align-items:center;justify-content:center;transition:transform .15s ease;">
+    <svg viewBox="0 0 24 24" width="${glyph}" height="${glyph}" aria-hidden="true">${ICON_GLYPHS[icon] ?? ICON_GLYPHS.pin}</svg>
   </div>`;
 }
 

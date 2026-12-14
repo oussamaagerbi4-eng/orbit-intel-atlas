@@ -40,6 +40,7 @@ import { importFile, retrieveFileBlob } from '@/lib/fileService';
 import { Modal } from '@/components/Modal';
 import { MapReportPanel } from '@/components/MapReportPanel';
 import { LayerManager, type LayerItemRef } from '@/components/LayerManager';
+import { ColorRow } from '@/components/ColorRow';
 import {
   MapCaptureError,
   niceScaleBar,
@@ -67,7 +68,11 @@ import {
   formatDD,
   formatDMS,
   formatDistance,
+  effectiveMarkerStyle,
   markerSvgHtml,
+  MARKER_DEFAULT_SIZE,
+  MARKER_MAX_SIZE,
+  MARKER_MIN_SIZE,
   parseCoordinates,
   polygonAreaSqMeters,
   polygonPerimeter,
@@ -145,6 +150,7 @@ interface MarkerForm {
   category: GeoCategory;
   icon: MarkerIconId;
   color: string;
+  size: number;
 }
 
 interface ShapeForm {
@@ -312,7 +318,7 @@ export function GeoPage() {
           return;
         }
         const def = CATEGORY_DEFAULTS.general;
-        setMarkerForm({ id: null, lat: p[0], lng: p[1], zoom: map!.getZoom(), name: '', note: '', category: 'general', icon: def.icon, color: def.color });
+        setMarkerForm({ id: null, lat: p[0], lng: p[1], zoom: map!.getZoom(), name: '', note: '', category: 'general', icon: def.icon, color: def.color, size: MARKER_DEFAULT_SIZE });
       });
 
       sizeRo = new ResizeObserver(() => mapRef.current?.invalidateSize({ animate: false }));
@@ -358,17 +364,21 @@ export function GeoPage() {
     for (const b of data.bookmarks) {
       if (!isVisible(b, data.geoFolders)) continue;
       const cat = b.category ?? 'general';
-      const icon = b.icon ?? CATEGORY_DEFAULTS[cat].icon;
-      const color = b.color ?? CATEGORY_DEFAULTS[cat].color;
+      const style = effectiveMarkerStyle(b);
       const m = L.marker([b.lat, b.lng], {
         draggable: tool === 'none',
-        icon: L.divIcon({ className: '', html: markerSvgHtml(icon, color), iconSize: [28, 28], iconAnchor: [14, 14] }),
+        icon: L.divIcon({
+          className: '',
+          html: markerSvgHtml(style.icon, style.color, false, style.size),
+          iconSize: [style.size, style.size],
+          iconAnchor: [style.size / 2, style.size / 2],
+        }),
       })
-        .bindTooltip(escapeHtml(b.name), { direction: 'top', offset: [0, -14] })
+        .bindTooltip(escapeHtml(b.name), { direction: 'top', offset: [0, -style.size / 2] })
         .addTo(g);
       m.on('click', () => {
         if (toolRef.current !== 'none') return;
-        setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon, color });
+        setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: style.icon, color: style.color, size: style.size });
       });
       m.on('dragend', () => {
         const ll = m.getLatLng();
@@ -539,9 +549,10 @@ export function GeoPage() {
       const b = data.bookmarks.find((x) => x.id === ref.id);
       if (!b) return;
       const cat = b.category ?? 'general';
+      const style = effectiveMarkerStyle(b);
       setMarkerForm({
         id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note,
-        category: cat, icon: b.icon ?? CATEGORY_DEFAULTS[cat].icon, color: b.color ?? CATEGORY_DEFAULTS[cat].color,
+        category: cat, icon: style.icon, color: style.color, size: style.size,
       });
     } else if (ref.kind === 'route') {
       setTool('none');
@@ -623,7 +634,7 @@ export function GeoPage() {
       const saved = await mutate((d) => ({
         ...d,
         bookmarks: d.bookmarks.map((x) =>
-          x.id === f.id ? { ...x, name: f.name.trim(), note: f.note, category: f.category, icon: f.icon, color: f.color, updatedAt: now } : x
+          x.id === f.id ? { ...x, name: f.name.trim(), note: f.note, category: f.category, icon: f.icon, color: f.color, iconSize: f.size, updatedAt: now } : x
         ),
       }));
       if (!saved) return;
@@ -639,6 +650,7 @@ export function GeoPage() {
         category: f.category,
         icon: f.icon,
         color: f.color,
+        iconSize: f.size,
         updatedAt: now,
       };
       const saved = await mutate((d) => ({ ...d, bookmarks: [...d.bookmarks, b] }));
@@ -1127,7 +1139,7 @@ export function GeoPage() {
                       </button>
                       <button
                         onClick={() =>
-                          setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: b.icon ?? CATEGORY_DEFAULTS[cat].icon, color: b.color ?? CATEGORY_DEFAULTS[cat].color })
+                          setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: effectiveMarkerStyle(b).icon, color: effectiveMarkerStyle(b).color, size: effectiveMarkerStyle(b).size })
                         }
                         className="p-1.5 text-surface-400 hover:text-accent-500"
                         aria-label={t(lang, 'edit')}
@@ -1264,7 +1276,7 @@ export function GeoPage() {
                 value={markerForm.category}
                 onChange={(v) => {
                   const c = v as GeoCategory;
-                  setMarkerForm({ ...markerForm, category: c, icon: CATEGORY_DEFAULTS[c].icon, color: CATEGORY_DEFAULTS[c].color });
+                  setMarkerForm({ ...markerForm, category: c });
                 }}
                 ariaLabel={t(lang, 'geoCategory')}
                 options={GEO_CATEGORIES.map((c) => ({ value: c, label: t(lang, catKey(c)) }))}
@@ -1281,12 +1293,30 @@ export function GeoPage() {
                     aria-label={ic}
                     aria-pressed={markerForm.icon === ic}
                     className={`p-1 rounded-full ${markerForm.icon === ic ? 'ring-2 ring-accent-500' : ''}`}
-                    dangerouslySetInnerHTML={{ __html: markerSvgHtml(ic, markerForm.color) }}
+                    dangerouslySetInnerHTML={{ __html: markerSvgHtml(ic, markerForm.color, false, markerForm.size) }}
                   />
                 ))}
               </div>
             </div>
             <ColorRow lang={lang} value={markerForm.color} onChange={(c) => setMarkerForm({ ...markerForm, color: c })} />
+            <div>
+              <p className="text-xs text-surface-400 mb-1">{t(lang, 'markerSize')}</p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={MARKER_MIN_SIZE}
+                  max={MARKER_MAX_SIZE}
+                  step={1}
+                  value={markerForm.size}
+                  aria-label={t(lang, 'markerSize')}
+                  onChange={(e) => setMarkerForm({ ...markerForm, size: Number(e.target.value) })}
+                  className="flex-1 accent-accent-500"
+                />
+                <span className="text-xs text-surface-400 w-10 shrink-0" dir="ltr">
+                  {markerForm.size}px
+                </span>
+              </div>
+            </div>
             <p className="text-[11px] text-surface-400" dir="ltr">
               {formatDD(markerForm.lat, markerForm.lng)} · {formatDMS(markerForm.lat, markerForm.lng)}
             </p>
@@ -1393,26 +1423,6 @@ export function GeoPage() {
         onConfirm={confirmRemoveItem}
         onCancel={() => setPendingDelete(null)}
       />
-    </div>
-  );
-}
-
-function ColorRow({ lang, value, onChange }: { lang: 'ar' | 'fr'; value: string; onChange: (c: string) => void }) {
-  return (
-    <div>
-      <p className="text-xs text-surface-400 mb-1">{t(lang, 'geoColor')}</p>
-      <div className="flex flex-wrap gap-2">
-        {GEO_COLORS.map((c) => (
-          <button
-            key={c}
-            onClick={() => onChange(c)}
-            aria-label={c}
-            aria-pressed={value === c}
-            className={`w-7 h-7 rounded-full border-2 ${value === c ? 'border-accent-500 ring-2 ring-accent-500/40' : 'border-transparent'}`}
-            style={{ background: c }}
-          />
-        ))}
-      </div>
     </div>
   );
 }

@@ -42,6 +42,7 @@ import {
   formatDD,
   formatDistance,
   formatDMS,
+  effectiveMarkerStyle,
   haversineDistance,
   markerSvgHtml,
   parseCoordinates,
@@ -70,6 +71,8 @@ import rtlTextPluginUrl from "../../node_modules/@mapbox/mapbox-gl-rtl-text/dist
 import { exportGeoToKml, importKmlOrKmzFile } from "@/lib/kml";
 import { MapReportPanel } from "@/components/MapReportPanel";
 import { LayerManager } from "@/components/LayerManager";
+import { ColorRow } from "@/components/ColorRow";
+import { MarkerSizeControl } from "@/components/MarkerSizeControl";
 import {
   MapCaptureError,
   niceScaleBar,
@@ -399,34 +402,6 @@ function bounds(points: LatLng[]): maplibregl.LngLatBoundsLike | null {
   );
   for (const p of points) b.extend([p[1], p[0]]);
   return b;
-}
-
-function ColorRow({
-  lang,
-  value,
-  onChange,
-}: {
-  lang: "ar" | "fr";
-  value: string;
-  onChange: (c: string) => void;
-}) {
-  return (
-    <div>
-      <p className="text-xs text-surface-400 mb-1">{t(lang, "geoColor")}</p>
-      <div className="flex flex-wrap gap-2">
-        {GEO_COLORS.map((c) => (
-          <button
-            key={c}
-            onClick={() => onChange(c)}
-            aria-label={c}
-            aria-pressed={value === c}
-            className={`w-7 h-7 rounded-full border-2 ${value === c ? "border-accent-500 ring-2 ring-accent-500/40" : "border-transparent"}`}
-            style={{ background: c }}
-          />
-        ))}
-      </div>
-    </div>
-  );
 }
 
 export function Geo3DPage() {
@@ -1536,7 +1511,8 @@ export function Geo3DPage() {
       const isSel = selected?.kind === "marker" && selected.id === b.id;
       const el = document.createElement("div");
       el.style.cursor = "pointer";
-      el.innerHTML = markerSvgHtml((b.icon ?? "pin") as MarkerIconId, b.color ?? "#22d3ee", isSel);
+      const ms = effectiveMarkerStyle(b);
+      el.innerHTML = markerSvgHtml(ms.icon, ms.color, isSel, ms.size);
       el.title = b.name;
       el.addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -1983,16 +1959,7 @@ export function Geo3DPage() {
               value={it.category ?? "general"}
               onChange={(v) => {
                 const c = v as GeoCategory;
-                patchItem(
-                  selected,
-                  selected.kind === "marker"
-                    ? {
-                        category: c,
-                        icon: CATEGORY_DEFAULTS[c].icon,
-                        color: CATEGORY_DEFAULTS[c].color,
-                      }
-                    : { category: c },
-                );
+                patchItem(selected, { category: c });
               }}
               ariaLabel={t(lang, "geoCategory")}
               options={GEO_CATEGORIES.map((c) => ({ value: c, label: t(lang, catKey(c)) }))}
@@ -2026,10 +1993,20 @@ export function Geo3DPage() {
                 aria-pressed={it.icon === ic}
                 aria-label={ic}
                 className={`rounded-full ${it.icon === ic ? "ring-2 ring-accent-500" : "opacity-70"}`}
-                dangerouslySetInnerHTML={{ __html: markerSvgHtml(ic, it.color ?? "#22d3ee") }}
+                dangerouslySetInnerHTML={{
+                  __html: markerSvgHtml(ic, effectiveMarkerStyle(it).color, false, effectiveMarkerStyle(it).size),
+                }}
               />
             ))}
           </div>
+        )}
+        {selected.kind === "marker" && (
+          <MarkerSizeControl
+            key={`${it.id}-${effectiveMarkerStyle(it).size}`}
+            label={t(lang, "markerSize")}
+            value={effectiveMarkerStyle(it).size}
+            onCommit={(size) => patchItem(selected, { iconSize: size })}
+          />
         )}
         {selected.kind === "route" && (
           <div className="flex gap-2">
