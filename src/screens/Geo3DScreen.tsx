@@ -69,6 +69,7 @@ import { ensureRTLTextPlugin, offlineTileTemplate, onDemLoadStatus, registerOffl
 import rtlTextPluginUrl from "../../node_modules/@mapbox/mapbox-gl-rtl-text/dist/mapbox-gl-rtl-text.js?url";
 import { exportGeoToKml, importKmlOrKmzFile } from "@/lib/kml";
 import { MapReportPanel } from "@/components/MapReportPanel";
+import { LayerManager } from "@/components/LayerManager";
 import {
   MapCaptureError,
   niceScaleBar,
@@ -472,8 +473,7 @@ export function Geo3DPage() {
   const [profilePts, setProfilePts] = useState<LatLng[] | null>(null);
   const [profile, setProfile] = useState<ProfileSample[] | "loading" | null>(null);
   const [hoverSample, setHoverSample] = useState<ProfileSample | null>(null);
-  const [newFolder, setNewFolder] = useState("");
-  const [confirmDel, setConfirmDel] = useState<{ ref: FeatureRef } | { folderId: string } | null>(
+  const [confirmDel, setConfirmDel] = useState<{ ref: FeatureRef } | null>(
     null,
   );
   const [override, setOverride] = useState<Override>(null);
@@ -1343,29 +1343,6 @@ export function Geo3DPage() {
     if (selected?.id === ref.id) selectFeature(null);
   }
 
-  function addFolder() {
-    const name = newFolder.trim();
-    if (!name) return;
-    void mutate((d) => ({
-      ...d,
-      geoFolders: [...d.geoFolders, { id: uid("gf"), name, createdAt: Date.now() }],
-    }));
-    setNewFolder("");
-  }
-
-  function removeFolder(folderId: string) {
-    const clear = <T extends { folderId?: string }>(arr: T[]): T[] =>
-      arr.map((x) => (x.folderId === folderId ? { ...x, folderId: undefined } : x));
-    void mutate((d) => ({
-      ...d,
-      geoFolders: d.geoFolders.filter((f) => f.id !== folderId),
-      bookmarks: clear(d.bookmarks),
-      routes: clear(d.routes),
-      polygons: clear(d.polygons),
-      circles: clear(d.circles),
-    }));
-  }
-
   function setBaseLayer(b: MapBaseLayer) {
     void mutate((d) => ({ ...d, geoSettings: { ...d.geoSettings, baseLayer: b } }));
   }
@@ -1952,87 +1929,6 @@ export function Geo3DPage() {
     return list.find((x) => x.id === ref.id)?.name ?? "";
   };
 
-  type Row = {
-    ref: FeatureRef;
-    name: string;
-    color: string;
-    hidden: boolean;
-    folderId?: string | undefined;
-  };
-  const rows: Row[] = [
-    ...data.bookmarks.map((b): Row => ({
-      ref: { kind: "marker", id: b.id },
-      name: b.name,
-      color: b.color ?? "#22d3ee",
-      hidden: !!b.hidden,
-      folderId: b.folderId,
-    })),
-    ...data.routes.map((r): Row => ({
-      ref: { kind: "route", id: r.id },
-      name: r.name,
-      color: r.color,
-      hidden: !!r.hidden,
-      folderId: r.folderId,
-    })),
-    ...data.polygons.map((p): Row => ({
-      ref: { kind: "zone", id: p.id },
-      name: p.name,
-      color: p.color,
-      hidden: !!p.hidden,
-      folderId: p.folderId,
-    })),
-    ...data.circles.map((c): Row => ({
-      ref: { kind: "circle", id: c.id },
-      name: c.name,
-      color: c.color,
-      hidden: !!c.hidden,
-      folderId: c.folderId,
-    })),
-  ];
-  const kindIcon = (k: FeatureKind) =>
-    k === "marker" ? MapPin : k === "route" ? RouteIcon : k === "zone" ? Pentagon : CircleIcon;
-
-  function renderRow(r: Row) {
-    const Icon = kindIcon(r.ref.kind);
-    const isSel = selected?.kind === r.ref.kind && selected.id === r.ref.id;
-    return (
-      <div
-        className={`flex items-center gap-1.5 rounded-lg px-1.5 py-1 ${isSel ? "bg-accent-500/15" : ""}`}
-      >
-        <button
-          onClick={() => patchItem(r.ref, { hidden: !r.hidden })}
-          className="p-1 text-surface-400 hover:text-accent-500"
-          aria-label={t(lang, r.hidden ? "g3Show" : "g3Hide")}
-        >
-          {r.hidden ? <EyeOff size={14} /> : <Eye size={14} />}
-        </button>
-        <Icon size={13} style={{ color: r.color }} className="shrink-0" />
-        <button
-          onClick={() => {
-            selectFeature(r.ref);
-            zoomTo(r.ref);
-          }}
-          className={`flex-1 text-start text-xs truncate ${r.hidden ? "opacity-40" : ""}`}
-        >
-          {r.name}
-        </button>
-        <button
-          onClick={() => setConfirmDel({ ref: r.ref })}
-          className="p-1 text-surface-400 hover:text-red-500"
-          aria-label={t(lang, "delete")}
-        >
-          <Trash2 size={13} />
-        </button>
-      </div>
-    );
-  }
-
-  const rowsByFolder = (fid?: string) =>
-    rows.filter(
-      (r) =>
-        (r.folderId && folders.some((f) => f.id === r.folderId) ? r.folderId : undefined) === fid,
-    );
-
   // --- Inspector ----------------------------------------------------------
   function renderInspector() {
     if (!selected || !sel) return <p className="text-xs text-surface-400">{t(lang, "g3Empty")}</p>;
@@ -2312,8 +2208,6 @@ export function Geo3DPage() {
     </button>
   );
 
-  const confirmMessage =
-    confirmDel && "ref" in confirmDel ? t(lang, "confirmDeleteItem") : t(lang, "confirmDeleteItem");
 
   // Terrain needs DEM tiles: online they stream via the tiu-tile protocol;
   // offline only downloaded packs / previously cached DEM tiles exist.
@@ -2808,81 +2702,10 @@ export function Geo3DPage() {
 
               {tab === "layers" && (
                 <>
-                  <div className="flex gap-2">
-                    <input
-                      className={fieldCls}
-                      value={newFolder}
-                      onChange={(e) => setNewFolder(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && addFolder()}
-                      placeholder={t(lang, "folderName")}
-                    />
-                    <button
-                      onClick={addFolder}
-                      className={chipCls}
-                      aria-label={t(lang, "newFolder")}
-                    >
-                      <FolderPlus size={15} />
-                    </button>
-                  </div>
-                  {rows.length === 0 && folders.length === 0 && (
-                    <p className="text-xs text-surface-400">{t(lang, "g3Empty")}</p>
-                  )}
-                  {folders.map((f) => (
-                    <div key={f.id} className="glass rounded-xl p-2">
-                      <div className="flex items-center gap-1.5 mb-1">
-                        <button
-                          onClick={() =>
-                            void mutate((d) => ({
-                              ...d,
-                              geoFolders: d.geoFolders.map((x) =>
-                                x.id === f.id ? { ...x, hidden: !x.hidden } : x,
-                              ),
-                            }))
-                          }
-                          className="p-1 text-surface-400 hover:text-accent-500"
-                          aria-label={t(lang, f.hidden ? "g3Show" : "g3Hide")}
-                        >
-                          {f.hidden ? <EyeOff size={15} /> : <Eye size={15} />}
-                        </button>
-                        <input
-                          className="flex-1 bg-transparent text-xs font-semibold outline-hidden"
-                          value={f.name}
-                          onChange={(e) =>
-                            void mutate((d) => ({
-                              ...d,
-                              geoFolders: d.geoFolders.map((x) =>
-                                x.id === f.id ? { ...x, name: e.target.value } : x,
-                              ),
-                            }))
-                          }
-                        />
-                        <button
-                          onClick={() => setConfirmDel({ folderId: f.id })}
-                          className="p-1 text-surface-400 hover:text-red-500"
-                          aria-label={t(lang, "delete")}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                      {rowsByFolder(f.id).map((r) => (
-                        <React.Fragment key={`${r.ref.kind}${r.ref.id}`}>
-                          {renderRow(r)}
-                        </React.Fragment>
-                      ))}
-                    </div>
-                  ))}
-                  {rowsByFolder(undefined).length > 0 && (
-                    <div className="glass rounded-xl p-2">
-                      <p className="text-[11px] text-surface-400 mb-1 px-1">
-                        {t(lang, "g3NoFolder")}
-                      </p>
-                      {rowsByFolder(undefined).map((r) => (
-                        <React.Fragment key={`${r.ref.kind}${r.ref.id}`}>
-                          {renderRow(r)}
-                        </React.Fragment>
-                      ))}
-                    </div>
-                  )}
+                  <LayerManager
+                    onSelect={(ref) => selectFeature(ref)}
+                    onZoom={(ref) => zoomTo(ref)}
+                  />
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() => kmlInputRef.current?.click()}
@@ -2965,13 +2788,10 @@ export function Geo3DPage() {
       <ConfirmDialog
         open={!!confirmDel}
         title={t(lang, "confirmDelete")}
-        message={confirmMessage}
+        message={t(lang, "confirmDeleteItem")}
         onCancel={() => setConfirmDel(null)}
         onConfirm={() => {
-          if (confirmDel) {
-            if ("ref" in confirmDel) removeItem(confirmDel.ref);
-            else removeFolder(confirmDel.folderId);
-          }
+          if (confirmDel) removeItem(confirmDel.ref);
           setConfirmDel(null);
         }}
       />

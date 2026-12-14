@@ -377,6 +377,23 @@ describe("Geo2D visibility and folders", () => {
     expect(liveCircles()).toHaveLength(0);
   });
 
+  it("items in a visible subfolder of a hidden parent are not rendered", async () => {
+    await renderReady(
+      makeData({
+        geoFolders: [
+          { id: "gf_parent", name: "Hidden parent", hidden: true, createdAt: 1 },
+          { id: "gf_child", name: "Visible child", createdAt: 2, parentId: "gf_parent" },
+        ],
+        bookmarks: [{ ...bookmark, folderId: "gf_child" }],
+      }),
+    );
+    await waitFor(() => expect(mocks.state.maps.length).toBeGreaterThan(0));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(liveMarkers()).toHaveLength(0);
+  });
+
   it("items without a folder remain visible, as do items in a visible folder", async () => {
     const visibleFolder = { id: "gf_vis", name: "Visible folder", createdAt: 1 };
     await renderReady(

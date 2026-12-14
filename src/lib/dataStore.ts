@@ -9,6 +9,7 @@ import {
   sanitizeMapReportSettings,
   type MapReportSettings,
 } from './mapReport';
+import { sanitizeGeoFolders } from './geoFolders';
 
 export interface Folder {
   id: string;
@@ -138,6 +139,8 @@ export interface GeoFolder {
   name: string;
   hidden?: boolean;
   createdAt: number;
+  /** Optional/additive: parent folder id; absent = root (older records are flat). */
+  parentId?: string | undefined;
 }
 
 export interface CustomMapRecord {
@@ -274,7 +277,7 @@ export async function loadAppData(): Promise<AppData> {
     routes: Array.isArray(stored?.routes) ? stored.routes : [],
     polygons: Array.isArray(stored?.polygons) ? stored.polygons : [],
     circles: Array.isArray(stored?.circles) ? stored.circles : [],
-    geoFolders: Array.isArray(stored?.geoFolders) ? stored.geoFolders : [],
+    geoFolders: sanitizeGeoFolders(stored?.geoFolders),
     customMaps: Array.isArray(stored?.customMaps) ? stored.customMaps : [],
     geoSettings: {
       baseLayer: stored?.geoSettings?.baseLayer ?? DEFAULT_GEO_SETTINGS.baseLayer,

@@ -39,6 +39,7 @@ import {
 import { importFile, retrieveFileBlob } from '@/lib/fileService';
 import { Modal } from '@/components/Modal';
 import { MapReportPanel } from '@/components/MapReportPanel';
+import { LayerManager, type LayerItemRef } from '@/components/LayerManager';
 import {
   MapCaptureError,
   niceScaleBar,
@@ -529,6 +530,43 @@ export function GeoPage() {
 
   function flyTo(lat: number, lng: number, zoom = 12) {
     mapRef.current?.flyTo([lat, lng], zoom, { duration: 1 });
+  }
+
+  // Layer manager adapters (shared with Geo3D): select edits like the
+  // existing side-list pencils; zoom mirrors the list click behavior.
+  function selectLayerItem(ref: LayerItemRef) {
+    if (ref.kind === 'marker') {
+      const b = data.bookmarks.find((x) => x.id === ref.id);
+      if (!b) return;
+      const cat = b.category ?? 'general';
+      setMarkerForm({
+        id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note,
+        category: cat, icon: b.icon ?? CATEGORY_DEFAULTS[cat].icon, color: b.color ?? CATEGORY_DEFAULTS[cat].color,
+      });
+    } else if (ref.kind === 'route') {
+      setTool('none');
+      setEditingRouteId(ref.id);
+    } else {
+      zoomLayerItem(ref);
+    }
+  }
+
+  function zoomLayerItem(ref: LayerItemRef) {
+    const map = mapRef.current;
+    if (!map) return;
+    if (ref.kind === 'marker') {
+      const b = data.bookmarks.find((x) => x.id === ref.id);
+      if (b) flyTo(b.lat, b.lng, b.zoom);
+    } else if (ref.kind === 'route') {
+      const r = data.routes.find((x) => x.id === ref.id);
+      if (r?.points.length) map.fitBounds(L.latLngBounds(r.points), { padding: [30, 30] });
+    } else if (ref.kind === 'zone') {
+      const p = data.polygons.find((x) => x.id === ref.id);
+      if (p?.points.length) map.fitBounds(L.latLngBounds(p.points), { padding: [30, 30] });
+    } else {
+      const c = data.circles.find((x) => x.id === ref.id);
+      if (c) map.fitBounds(L.circle(c.center, { radius: c.radius }).getBounds(), { padding: [30, 30] });
+    }
   }
 
   function onQueryChange(v: string) {
@@ -1059,6 +1097,8 @@ export function GeoPage() {
               }}
             />
           </section>
+
+          <LayerManager onSelect={selectLayerItem} onZoom={zoomLayerItem} />
 
           <section className="glass rounded-2xl p-4">
             <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">

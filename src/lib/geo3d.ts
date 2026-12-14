@@ -59,12 +59,23 @@ export interface FeatureRef {
 
 type Hideable = { hidden?: boolean; folderId?: string };
 
-/** A feature is shown when neither it nor its folder is hidden. */
+/**
+ * A feature is shown when neither it nor its folder (or any ancestor
+ * folder) is hidden. An orphan folderId (missing folder) stays visible,
+ * matching the historical flat behavior.
+ */
 export function isVisible(item: Hideable, folders: GeoFolder[]): boolean {
   if (item.hidden) return false;
   if (!item.folderId) return true;
-  const f = folders.find((x) => x.id === item.folderId);
-  return f ? !f.hidden : true;
+  const byId = new Map(folders.map((x) => [x.id, x]));
+  const seen = new Set<string>();
+  let cur = byId.get(item.folderId);
+  while (cur && !seen.has(cur.id)) {
+    if (cur.hidden) return false;
+    seen.add(cur.id);
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+  }
+  return true;
 }
 
 const VALID_ROUTE_STYLES: readonly RouteLineStyle[] = ["solid", "dashed", "dotted"];
