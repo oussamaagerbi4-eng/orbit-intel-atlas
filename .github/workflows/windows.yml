@@ -7,10 +7,6 @@ name: Windows EXE (portable)
 # fixed app name in electron/main.cjs).
 on:
   workflow_dispatch:
-  # TEMPORARY (removed before merge): lets the feature branch validate
-  # the build, since workflow_dispatch requires the file on main.
-  push:
-    branches: [feat/electron-windows]
 
 permissions:
   contents: read
