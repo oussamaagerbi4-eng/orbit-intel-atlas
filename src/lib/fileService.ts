@@ -24,6 +24,13 @@ export interface StoredFile {
   favorite: boolean;
   notes: string;
   archived?: boolean;
+  /**
+   * True only for files created exclusively as marker photos. Cleanup may
+   * delete these when no marker references them; user files (absent flag,
+   * including marker photos linked before this field existed) are never
+   * deleted by marker cleanup.
+   */
+  markerOwned?: boolean;
 }
 
 const MIME_BY_EXT: Record<string, string> = {

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { exportBackup, importBackup } from "@/lib/backup";
 import { loadAppData, type MapBookmark } from "@/lib/dataStore";
 import { getDB, getFileBlob, putData } from "@/lib/fileStore";
-import { listStoredFiles, retrieveFileBlob } from "@/lib/fileService";
+import { importFile, listStoredFiles, retrieveFileBlob } from "@/lib/fileService";
 import {
   MAX_MARKER_PHOTO_BYTES,
   cleanupUnusedPhoto,
@@ -139,6 +139,49 @@ describe("shared photo cleanup", () => {
     await cleanupUnusedPhoto(pid, [], undefined);
     expect(await retrieveFileBlob(pid)).toBeNull();
     expect(await listStoredFiles()).toEqual([]);
+  });
+});
+
+function namedJpeg(name: string): File {
+  const blob = new NodeBlob([jpegBytes], { type: "image/jpeg" });
+  Object.defineProperty(blob, "name", { value: name });
+  return blob as unknown as File;
+}
+
+describe("user-file ownership (data-loss regression)", () => {
+  it("storing a photo identical to a user's existing file never shares or deletes it", async () => {
+    // A pre-existing user file with the same bytes as the marker photo.
+    const userFile = namedJpeg("my-photo.jpg");
+    const userImport = await importFile(userFile, "workspace", null);
+    expect(userImport.ok).toBe(true);
+    const userFileId = userImport.file!.id;
+
+    // Marker photo store must NOT dedupe onto the user's file.
+    const stored = await storeMarkerPhoto(jpegFile());
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) return;
+    expect(stored.photoId).not.toBe(userFileId);
+
+    // Cleaning up the marker photo leaves the user's file fully intact.
+    await cleanupUnusedPhoto(stored.photoId, [], undefined);
+    expect(await retrieveFileBlob(stored.photoId)).toBeNull();
+    const surviving = await retrieveFileBlob(userFileId);
+    expect(surviving).not.toBeNull();
+    expect(Array.from(new Uint8Array(await surviving!.arrayBuffer()))).toEqual(
+      Array.from(jpegBytes),
+    );
+    expect((await listStoredFiles()).map((f) => f.id)).toContain(userFileId);
+  });
+
+  it("cleanup never deletes legacy/unowned files even when markers stop referencing them", async () => {
+    const userFile = namedJpeg("legacy.jpg");
+    const userImport = await importFile(userFile, "workspace", null);
+    expect(userImport.ok).toBe(true);
+    const legacyId = userImport.file!.id;
+
+    // Simulate an older marker that was linked to that user file (pre-fix dedupe).
+    await cleanupUnusedPhoto(legacyId, [], undefined);
+    expect(await retrieveFileBlob(legacyId)).not.toBeNull();
   });
 });
 

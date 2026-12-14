@@ -6,28 +6,46 @@ import { MAX_MARKER_PHOTO_BYTES } from "@/lib/markerPhotos";
 import { t } from "@/lib/i18n";
 
 const mocks = vi.hoisted(() => ({
-  importFile: vi.fn(),
+  listStoredFiles: vi.fn(),
+  saveStoredFiles: vi.fn(),
+  hashBlob: vi.fn(),
   retrieveFileBlob: vi.fn(),
+  putFilesAndDataBulk: vi.fn(),
+  getFileBlob: vi.fn(),
+  deleteFileBlob: vi.fn(),
+  estimateStorageUsage: vi.fn(),
 }));
 
 vi.mock("@/lib/fileService", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/fileService")>();
   return {
     ...actual,
-    importFile: mocks.importFile,
+    listStoredFiles: mocks.listStoredFiles,
+    saveStoredFiles: mocks.saveStoredFiles,
+    hashBlob: mocks.hashBlob,
     retrieveFileBlob: mocks.retrieveFileBlob,
   };
 });
+
+vi.mock("@/lib/fileStore", () => ({
+  putFilesAndDataBulk: mocks.putFilesAndDataBulk,
+  getFileBlob: mocks.getFileBlob,
+  deleteFileBlob: mocks.deleteFileBlob,
+  estimateStorageUsage: mocks.estimateStorageUsage,
+}));
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   mocks.retrieveFileBlob.mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
-  mocks.importFile.mockResolvedValue({
-    ok: true,
-    file: { id: "f_new", name: "photo.jpg", size: 5, type: "image/jpeg" },
-  });
+  mocks.listStoredFiles.mockResolvedValue([]);
+  mocks.saveStoredFiles.mockResolvedValue(undefined);
+  mocks.hashBlob.mockResolvedValue("abc123");
+  mocks.estimateStorageUsage.mockResolvedValue({ usage: 0, quota: 0 });
+  mocks.putFilesAndDataBulk.mockResolvedValue(undefined);
+  mocks.getFileBlob.mockResolvedValue(new Blob(["x"], { type: "image/jpeg" }));
+  mocks.deleteFileBlob.mockResolvedValue(undefined);
 });
 
 function galleryInput(): HTMLInputElement {
@@ -44,7 +62,7 @@ describe("MarkerPhotoPicker", () => {
     fireEvent.change(galleryInput(), { target: { files: [big] } });
     expect(await screen.findByRole("alert")).toHaveTextContent(t("ar", "photoTooLarge"));
     expect(onChange).not.toHaveBeenCalled();
-    expect(mocks.importFile).not.toHaveBeenCalled();
+    expect(mocks.putFilesAndDataBulk).not.toHaveBeenCalled();
   });
 
   it("rejects an unsupported MIME type", async () => {
@@ -61,7 +79,8 @@ describe("MarkerPhotoPicker", () => {
     render(<MarkerPhotoPicker lang="ar" onChange={onChange} />);
     const good = new File(["jpeg-bytes"], "photo.jpg", { type: "image/jpeg" });
     fireEvent.change(galleryInput(), { target: { files: [good] } });
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith("f_new"));
+    await waitFor(() => expect(mocks.putFilesAndDataBulk).toHaveBeenCalled());
+    expect(onChange).toHaveBeenCalledWith(expect.stringMatching(/^f_/));
   });
 
   it("shows the current photo preview and removes it via the remove button", async () => {
