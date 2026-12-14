@@ -367,6 +367,25 @@ export function markerPhotoHtml(url: string, size: number, selected = false, col
   </div>`;
 }
 
+/**
+ * Timeline membership for a dated bookmark. Disabled/absent timeline shows
+ * everything; an enabled timeline only shows bookmarks whose eventDate falls
+ * in the selected month (or whole year when month is null). Undated
+ * bookmarks are hidden while a timeline is enabled. Pure prefix match on
+ * the YYYY-MM-DD key — the stored date itself is never modified.
+ */
+export function bookmarkInTimeline(
+  b: { eventDate?: string | undefined },
+  timeline: { enabled: boolean; year: number; month: number | null } | undefined,
+): boolean {
+  if (!timeline?.enabled) return true;
+  if (!b.eventDate) return false;
+  const prefix = timeline.month
+    ? `${timeline.year}-${String(timeline.month).padStart(2, '0')}`
+    : `${timeline.year}`;
+  return b.eventDate.startsWith(prefix);
+}
+
 export function routeDashArray(style: 'solid' | 'dashed' | 'dotted'): string | undefined {
   if (style === 'dashed') return '10 6';
   if (style === 'dotted') return '2 6';

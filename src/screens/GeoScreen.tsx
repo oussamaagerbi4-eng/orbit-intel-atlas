@@ -77,6 +77,7 @@ import {
   formatDD,
   formatDMS,
   formatDistance,
+  bookmarkInTimeline,
   effectiveMarkerStyle,
   markerPhotoHtml,
   markerSvgHtml,
@@ -399,7 +400,9 @@ export function GeoPage() {
     if (g) {
       g.clearLayers();
       if (vis.markers) {
-        const visibleBookmarks = data.bookmarks.filter((b) => isVisible(b, data.geoFolders));
+        const visibleBookmarks = data.bookmarks.filter(
+          (b) => isVisible(b, data.geoFolders) && bookmarkInTimeline(b, settings.timeline),
+        );
         void (async () => {
           const urls = new Map<string, string | null>();
           await Promise.all(
@@ -444,7 +447,7 @@ export function GeoPage() {
     return () => {
       cancelled = true;
     };
-  }, [data.bookmarks, data.geoFolders, vis.markers, tool, mapReady, mutate]);
+  }, [data.bookmarks, data.geoFolders, vis.markers, tool, mapReady, mutate, settings.timeline]);
 
   // Saved routes
   useEffect(() => {
@@ -753,7 +756,7 @@ export function GeoPage() {
       ctx,
       map,
       {
-        bookmarks: data.bookmarks,
+        bookmarks: data.bookmarks.filter((b) => bookmarkInTimeline(b, settings.timeline)),
         routes: data.routes,
         polygons: data.polygons,
         circles: data.circles,

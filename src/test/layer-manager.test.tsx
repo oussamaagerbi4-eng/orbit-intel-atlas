@@ -116,6 +116,37 @@ function lastSaved(): AppData {
   return storeMocks.saveAppData.mock.calls.at(-1)?.[0] as AppData;
 }
 
+describe("LayerManager timeline", () => {
+  function monthName(monthIdx: number) {
+    return new Intl.DateTimeFormat("ar-TN", { month: "short", timeZone: "UTC" }).format(
+      new Date(Date.UTC(2026, monthIdx, 1)),
+    );
+  }
+
+  it("starts disabled/hidden, persists enable + month selection, and clears month on re-click", async () => {
+    await renderManager();
+    const sw = await screen.findByRole("switch", { name: t("ar", "timeline") });
+    expect(sw).toHaveAttribute("aria-checked", "false");
+    // Month chips are not rendered while disabled.
+    expect(screen.queryByRole("button", { name: monthName(11) })).toBeNull();
+
+    fireEvent.click(sw);
+    await waitFor(() =>
+      expect(ctx.data.geoSettings.timeline).toMatchObject({ enabled: true, month: null }),
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: monthName(11) }));
+    await waitFor(() =>
+      expect(ctx.data.geoSettings.timeline).toMatchObject({ enabled: true, month: 12 }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: monthName(11) }));
+    await waitFor(() =>
+      expect(ctx.data.geoSettings.timeline).toMatchObject({ enabled: true, month: null }),
+    );
+  });
+});
+
 describe("LayerManager", () => {
   it("renders the nested tree with folders, items and ungrouped section", async () => {
     await renderManager();

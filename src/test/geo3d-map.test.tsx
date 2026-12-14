@@ -1580,6 +1580,64 @@ describe("Geo3D Phase B: legacy camera migration and DEM diagnostics", () => {
   });
 });
 
+describe("Geo3D timeline filtering", () => {
+  it("renders DOM markers only for bookmarks inside the selected month", async () => {
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo-3d");
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    storeMocks.loadAppData.mockResolvedValue({
+      ...makeData(),
+      bookmarks: [
+        {
+          id: "bm_dec",
+          name: "DecMarker",
+          lat: 36.8,
+          lng: 10.18,
+          zoom: 12,
+          note: "",
+          createdAt: 0,
+          updatedAt: 0,
+          eventDate: "2026-12-20",
+        },
+        {
+          id: "bm_nov",
+          name: "NovMarker",
+          lat: 36.81,
+          lng: 10.19,
+          zoom: 12,
+          note: "",
+          createdAt: 0,
+          updatedAt: 0,
+          eventDate: "2026-11-05",
+        },
+        {
+          id: "bm_none",
+          name: "UndatedMarker",
+          lat: 36.82,
+          lng: 10.2,
+          zoom: 12,
+          note: "",
+          createdAt: 0,
+          updatedAt: 0,
+        },
+      ],
+      geoSettings: {
+        ...makeData().geoSettings,
+        timeline: { enabled: true, year: 2026, month: 12 },
+      },
+    });
+    await renderReady();
+    await waitFor(() => {
+      const titles = mocks.state.markers
+        .map((m) => (m.element as HTMLElement | undefined)?.title ?? "")
+        .filter(Boolean);
+      expect(titles).toContain("DecMarker");
+      expect(titles).not.toContain("NovMarker");
+      expect(titles).not.toContain("UndatedMarker");
+    });
+    createObjectURL.mockRestore();
+  });
+});
+
 describe("Geo3D marker customization", () => {
   it("renders the photo inside the DOM marker at the configured size", async () => {
     const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo-3d");

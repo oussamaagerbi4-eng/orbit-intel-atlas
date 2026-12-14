@@ -187,6 +187,16 @@ export interface GeoCamera {
 export type DistanceUnitPreference = 'auto' | 'm' | 'km';
 export type AreaUnitPreference = 'auto' | 'm2' | 'ha' | 'km2';
 
+/**
+ * Optional timeline filter for dated markers (bookmarks with eventDate).
+ * Absent = disabled (everything shows, today's behavior); month null = whole year.
+ */
+export interface TimelineSettings {
+  enabled: boolean;
+  year: number;
+  month: number | null;
+}
+
 export interface GeoSettings {
   baseLayer: MapBaseLayer;
   visibility: GeoLayerVisibility;
@@ -194,6 +204,8 @@ export interface GeoSettings {
   /** Optional/additive: older records without these load as "auto". */
   distanceUnit?: DistanceUnitPreference | undefined;
   areaUnit?: AreaUnitPreference | undefined;
+  /** Optional/additive: older records without it load as disabled. */
+  timeline?: TimelineSettings | undefined;
 }
 
 export interface AppData {
@@ -280,6 +292,27 @@ function validAreaUnit(v: unknown): AreaUnitPreference {
   return v === 'm2' || v === 'ha' || v === 'km2' ? v : 'auto';
 }
 
+/**
+ * Timeline settings are optional/additive: anything malformed falls back to
+ * disabled with the current year (Africa/Tunis) and no month selected.
+ */
+function sanitizeTimeline(v: unknown): TimelineSettings | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const rec = v as Record<string, unknown>;
+  const nowYear = Number(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Tunis" }).format(new Date()).slice(0, 4));
+  const rawYear = rec["year"];
+  const year =
+    typeof rawYear === "number" && Number.isFinite(rawYear) && rawYear >= 1970 && rawYear <= 2100
+      ? Math.round(rawYear)
+      : nowYear;
+  const rawMonth = rec["month"];
+  const month =
+    typeof rawMonth === "number" && Number.isInteger(rawMonth) && rawMonth >= 1 && rawMonth <= 12
+      ? rawMonth
+      : null;
+  return { enabled: rec["enabled"] === true, year, month };
+}
+
 function validEventDate(v: unknown): boolean {
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const d = new Date(`${v}T12:00:00Z`);
@@ -341,6 +374,7 @@ export async function loadAppData(): Promise<AppData> {
       // or backups) safely default to "auto".
       distanceUnit: validDistanceUnit(stored?.geoSettings?.distanceUnit),
       areaUnit: validAreaUnit(stored?.geoSettings?.areaUnit),
+      timeline: sanitizeTimeline(stored?.geoSettings?.timeline),
     },
     // Weather thresholds are additive and self-validating per field.
     weatherThresholds: sanitizeThresholds(stored?.weatherThresholds),

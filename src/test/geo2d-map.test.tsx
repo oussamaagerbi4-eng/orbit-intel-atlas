@@ -508,6 +508,25 @@ describe("Geo2D visibility and folders", () => {
     );
   });
 
+  it("timeline filter shows only bookmarks in the selected month (undated hidden)", async () => {
+    const bm = (id: string, eventDate?: string) => ({
+      id, name: id, lat: 36.8, lng: 10.18, zoom: 12, note: "", createdAt: 1, updatedAt: 1,
+      ...(eventDate ? { eventDate } : {}),
+    });
+    await renderReady(
+      makeData({
+        bookmarks: [bm("bm_dec", "2026-12-20"), bm("bm_nov", "2026-11-05"), bm("bm_none")],
+        geoSettings: {
+          ...DEFAULT_GEO_SETTINGS,
+          timeline: { enabled: true, year: 2026, month: 12 },
+        },
+      }),
+    );
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+    const html = (liveMarkers()[0]!.options as { icon: { options: { html: string } } }).icon.options.html;
+    expect(html).toBeTruthy();
+  });
+
   it("items without a folder remain visible, as do items in a visible folder", async () => {
     const visibleFolder = { id: "gf_vis", name: "Visible folder", createdAt: 1 };
     await renderReady(

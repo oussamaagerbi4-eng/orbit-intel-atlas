@@ -42,6 +42,7 @@ import {
   formatDD,
   formatDistance,
   formatDMS,
+  bookmarkInTimeline,
   effectiveMarkerStyle,
   haversineDistance,
   markerPhotoHtml,
@@ -1358,13 +1359,15 @@ export function Geo3DPage() {
       linesSrc?.setData(gj.lines as never);
       zonesSrc?.setData(gj.zones as never);
       const markerDisplays: Array<[HTMLElement, string]> = [];
-      if (!toggles.markers) {
-        markersRef.current.forEach((m) => {
-          const el = m.getElement();
-          markerDisplays.push([el, el.style.display]);
-          el.style.display = "none";
-        });
-      }
+      markersRef.current.forEach((m, id) => {
+        const b = data.bookmarks.find((x) => x.id === id);
+        const hide =
+          !toggles.markers || (b !== undefined && !bookmarkInTimeline(b, settings.timeline));
+        if (!hide) return;
+        const el = m.getElement();
+        markerDisplays.push([el, el.style.display]);
+        el.style.display = "none";
+      });
       return () => {
         if (savedLines) linesSrc?.setData(savedLines as never);
         if (savedZones) zonesSrc?.setData(savedZones as never);
@@ -1385,7 +1388,7 @@ export function Geo3DPage() {
 
     if (toggles.markers) {
       for (const b of data.bookmarks) {
-        if (!isVisible(b, data.geoFolders)) continue;
+        if (!isVisible(b, data.geoFolders) || !bookmarkInTimeline(b, settings.timeline)) continue;
         const p = project(b.lat, b.lng);
         if (!inView(p.x, p.y)) continue;
         const cat = b.category ?? "general";
@@ -1528,7 +1531,9 @@ export function Geo3DPage() {
       markersRef.current.forEach((m) => m.remove());
       markersRef.current.clear();
       if (vis.markers) {
-        const visibleBookmarks = data.bookmarks.filter((b) => isVisible(b, folders));
+        const visibleBookmarks = data.bookmarks.filter(
+          (b) => isVisible(b, folders) && bookmarkInTimeline(b, settings.timeline),
+        );
         void (async () => {
           const urls = new Map<string, string | null>();
           await Promise.all(
@@ -1574,7 +1579,7 @@ export function Geo3DPage() {
     return () => {
       cancelled = true;
     };
-  }, [data.bookmarks, folders, vis.markers, selected, mapReady, mutate, selectFeature]);
+  }, [data.bookmarks, folders, vis.markers, selected, mapReady, mutate, selectFeature, settings.timeline]);
 
   // --- Vertex / radius handles (editing) ----------------------------------
   useEffect(() => {
