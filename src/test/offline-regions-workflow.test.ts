@@ -18,7 +18,7 @@ describe("build-region-pmtiles workflow", () => {
   it("cuts the region from the Protomaps planet build with pmtiles extract", () => {
     expect(yaml).toContain("build-metadata.protomaps.dev/builds.json");
     expect(yaml).toContain("https://build.protomaps.com/${PLANET_KEY}");
-    expect(yaml).toContain('pmtiles" extract');
+    expect(yaml).toContain("pmtiles extract");
     expect(yaml).toContain('--bbox="${WEST},${SOUTH},${EAST},${NORTH}"');
     expect(yaml).toContain('--minzoom="${MINZOOM}"');
     expect(yaml).toContain('--maxzoom="${MAXZOOM}"');
@@ -29,7 +29,7 @@ describe("build-region-pmtiles workflow", () => {
     expect(yaml).toContain("name: region-${{ inputs.name }}");
     expect(yaml).toContain("path: region-${{ inputs.name }}.pmtiles");
     expect(yaml).toContain("if-no-files-found: error");
-    expect(yaml).toContain('pmtiles" verify');
+    expect(yaml).toContain("pmtiles verify");
     expect(yaml).toContain('h["minzoom"]');
     expect(yaml).toContain('h["maxzoom"]');
   });
