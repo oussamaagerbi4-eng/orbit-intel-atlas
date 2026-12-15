@@ -1,0 +1,170 @@
+name: Build region PMTiles
+
+# Manual run: Actions tab -> "Build region PMTiles" -> Run workflow, then
+# fill name / west / south / east / north / minzoom / maxzoom. The job cuts
+# a small archive out of the current Protomaps planet build (vector tiles
+# derived from OpenStreetMap, ODbL) with `pmtiles extract` and uploads it
+# as the artifact `region-<name>` containing `region-<name>.pmtiles`.
+#
+# The planet build is resolved at run time from the public builds index
+# (daily builds are only retained for a short window, so a hard-coded date
+# would rot). Extract reads the source over HTTP range requests — the
+# 140 GB planet file is never downloaded whole.
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Region name (lowercase letters, digits, -, _). File becomes region-<name>.pmtiles"
+        required: true
+        type: string
+      west:
+        description: "West longitude (decimal degrees, -180..180)"
+        required: true
+        type: string
+      south:
+        description: "South latitude (decimal degrees, -90..90)"
+        required: true
+        type: string
+      east:
+        description: "East longitude (decimal degrees, -180..180)"
+        required: true
+        type: string
+      north:
+        description: "North latitude (decimal degrees, -90..90)"
+        required: true
+        type: string
+      minzoom:
+        description: "Minimum zoom level (0..22)"
+        required: true
+        type: string
+      maxzoom:
+        description: "Maximum zoom level (0..22, >= minzoom)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Validate inputs
+        env:
+          REGION_NAME: ${{ inputs.name }}
+          WEST: ${{ inputs.west }}
+          SOUTH: ${{ inputs.south }}
+          EAST: ${{ inputs.east }}
+          NORTH: ${{ inputs.north }}
+          MINZOOM: ${{ inputs.minzoom }}
+          MAXZOOM: ${{ inputs.maxzoom }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          name = os.environ["REGION_NAME"].strip()
+          if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+              sys.exit(f"invalid name: {name!r} (use lowercase letters, digits, '-' or '_')")
+          def num(key, lo, hi):
+              raw = os.environ[key].strip()
+              try:
+                  v = float(raw)
+              except ValueError:
+                  sys.exit(f"{key} is not a number: {raw!r}")
+              if not (lo <= v <= hi):
+                  sys.exit(f"{key} out of range [{lo},{hi}]: {v}")
+              return v
+          west, east = num("WEST", -180, 180), num("EAST", -180, 180)
+          south, north = num("SOUTH", -90, 90), num("NORTH", -90, 90)
+          if not west < east:
+              sys.exit(f"west must be < east (got {west} >= {east})")
+          if not south < north:
+              sys.exit(f"south must be < north (got {south} >= {north})")
+          def zoom(key):
+              raw = os.environ[key].strip()
+              if not re.fullmatch(r"\d+", raw):
+                  sys.exit(f"{key} must be an integer 0..22, got {raw!r}")
+              v = int(raw)
+              if not (0 <= v <= 22):
+                  sys.exit(f"{key} out of range [0,22]: {v}")
+              return v
+          if zoom("MINZOOM") > zoom("MAXZOOM"):
+              sys.exit("minzoom must be <= maxzoom")
+          print(f"region {name}: bbox {west},{south},{east},{north} z{os.environ['MINZOOM']}-{os.environ['MAXZOOM']}")
+          PY
+
+      - name: Resolve latest Protomaps planet build
+        id: planet
+        run: |
+          KEY=$(curl -fsSL --max-time 60 https://build-metadata.protomaps.dev/builds.json \
+            | jq -r '[.[] | select(.key | endswith(".pmtiles"))] | sort_by(.uploaded) | last | .key')
+          if [ -z "$KEY" ] || [ "$KEY" = "null" ]; then echo "could not resolve planet build" >&2; exit 1; fi
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          echo "planet build: https://build.protomaps.com/$KEY"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: Install pmtiles CLI
+        run: go install github.com/protomaps/go-pmtiles@v1.31.2
+
+      - name: Extract region from planet build
+        env:
+          REGION_NAME: ${{ inputs.name }}
+          WEST: ${{ inputs.west }}
+          SOUTH: ${{ inputs.south }}
+          EAST: ${{ inputs.east }}
+          NORTH: ${{ inputs.north }}
+          MINZOOM: ${{ inputs.minzoom }}
+          MAXZOOM: ${{ inputs.maxzoom }}
+          PLANET_KEY: ${{ steps.planet.outputs.key }}
+        run: |
+          set -euo pipefail
+          OUT="region-${REGION_NAME}.pmtiles"
+          "$HOME/go/bin/pmtiles" extract \
+            "https://build.protomaps.com/${PLANET_KEY}" "$OUT" \
+            --bbox="${WEST},${SOUTH},${EAST},${NORTH}" \
+            --minzoom="${MINZOOM}" --maxzoom="${MAXZOOM}" \
+            --download-threads=16
+          ls -lh "$OUT"
+
+      - name: Verify archive (zooms, bounds, integrity)
+        env:
+          REGION_NAME: ${{ inputs.name }}
+          WEST: ${{ inputs.west }}
+          SOUTH: ${{ inputs.south }}
+          EAST: ${{ inputs.east }}
+          NORTH: ${{ inputs.north }}
+          MINZOOM: ${{ inputs.minzoom }}
+          MAXZOOM: ${{ inputs.maxzoom }}
+        run: |
+          set -euo pipefail
+          OUT="region-${REGION_NAME}.pmtiles"
+          "$HOME/go/bin/pmtiles" verify "$OUT"
+          "$HOME/go/bin/pmtiles" show "$OUT" --header-json > header.json
+          python3 - <<'PY'
+          import json, os, sys
+          h = json.load(open("header.json"))
+          minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
+          if h["minzoom"] != minz or h["maxzoom"] != maxz:
+              sys.exit(f"zoom mismatch: header z{h['minzoom']}-{h['maxzoom']} != requested z{minz}-{maxz}")
+          if "MVT" not in str(h["tile_type"]):
+              sys.exit(f"expected vector (MVT) tiles, got tile_type={h['tile_type']!r}")
+          # Header bounds are tile-aligned and must cover the requested bbox.
+          west, south = float(os.environ["WEST"]), float(os.environ["SOUTH"])
+          east, north = float(os.environ["EAST"]), float(os.environ["NORTH"])
+          hw, hs, he, hn = h["bounds"]
+          if not (hw <= west + 1e-6 and hs <= south + 1e-6
+                  and he >= east - 1e-6 and hn >= north - 1e-6):
+              sys.exit(f"header bounds {hw},{hs},{he},{hn} do not cover requested bbox")
+          print(f"OK: z{minz}-{maxz}, bounds cover requested bbox")
+          PY
+
+      - name: Upload region artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: region-${{ inputs.name }}
+          path: region-${{ inputs.name }}.pmtiles
+          if-no-files-found: error
+          retention-days: 90
