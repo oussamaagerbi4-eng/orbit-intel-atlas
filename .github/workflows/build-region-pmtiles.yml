@@ -105,9 +105,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: "1.23"
+          cache: false
 
       - name: Install pmtiles CLI
-        run: go install github.com/protomaps/go-pmtiles@v1.31.2
+        env:
+          GOBIN: ${{ github.workspace }}/.bin
+        run: |
+          go install github.com/protomaps/go-pmtiles@v1.31.2
+          echo "${{ github.workspace }}/.bin" >> "$GITHUB_PATH"
+          pmtiles --help | head -3
 
       - name: Extract region from planet build
         env:
@@ -122,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           OUT="region-${REGION_NAME}.pmtiles"
-          "$HOME/go/bin/pmtiles" extract \
+          pmtiles extract \
             "https://build.protomaps.com/${PLANET_KEY}" "$OUT" \
             --bbox="${WEST},${SOUTH},${EAST},${NORTH}" \
             --minzoom="${MINZOOM}" --maxzoom="${MAXZOOM}" \
@@ -141,8 +147,8 @@ jobs:
         run: |
           set -euo pipefail
           OUT="region-${REGION_NAME}.pmtiles"
-          "$HOME/go/bin/pmtiles" verify "$OUT"
-          "$HOME/go/bin/pmtiles" show "$OUT" --header-json > header.json
+          pmtiles verify "$OUT"
+          pmtiles show "$OUT" --header-json > header.json
           python3 - <<'PY'
           import json, os, sys
           h = json.load(open("header.json"))
