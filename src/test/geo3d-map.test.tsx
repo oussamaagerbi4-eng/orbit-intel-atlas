@@ -772,28 +772,19 @@ describe("Geo3D boundaries, DEM packs and tile archives", () => {
     );
   });
 
-  it("tile archive picker validates files and explains support honestly", async () => {
+  it("Regions panel is present in the view tab and rejects invalid archives honestly", async () => {
     await renderReady();
-    fireEvent.click(screen.getAllByText(t("ar", "g3Places"))[0]!);
-    const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[type="file"]'));
-    const tileInput = inputs.find((i) => (i.getAttribute("accept") ?? "").includes("pmtiles"));
-    expect(tileInput).toBeTruthy();
+    fireEvent.click(screen.getAllByText(t("ar", "layers"))[0]!);
+    expect(await screen.findByTestId("offline-regions-panel")).toBeTruthy();
+    const regionInput = screen.getByTestId("region-input") as HTMLInputElement;
+    expect(regionInput.getAttribute("accept")).toContain(".pmtiles");
 
     const bad = new File(["hello"], "archive.pmtiles", { type: "application/octet-stream" });
-    fireEvent.change(tileInput!, { target: { files: [bad] } });
+    fireEvent.change(regionInput, { target: { files: [bad] } });
     await waitFor(() =>
-      expect(screen.getByTestId("toast").textContent).toContain(t("ar", "g3TileArchiveInvalid")),
+      expect(screen.getByTestId("toast").textContent).toContain(t("ar", "regionImportFailed")),
     );
-
-    const good = new File(["PMTiles\x00\x00\x00"], "tn.pmtiles", {
-      type: "application/octet-stream",
-    });
-    fireEvent.change(tileInput!, { target: { files: [good] } });
-    await waitFor(() =>
-      expect(screen.getByTestId("toast").textContent).toContain(
-        t("ar", "g3TileArchiveUnsupported"),
-      ),
-    );
+    expect(screen.getByTestId("toast").textContent).toContain("archive.pmtiles");
   });
 });
 

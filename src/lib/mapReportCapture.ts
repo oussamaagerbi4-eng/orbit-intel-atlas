@@ -21,9 +21,10 @@ import { MapCaptureError, formatEventDateLabel, type ReportPoint } from "./mapRe
 
 /**
  * Captures for the map report. All rendering is local: Leaflet tiles are
- * stitched from the already-loaded tile <img> elements (cross-origin taint
- * is detected and reported, never a silent blank), vectors are drawn from
- * the data model, and MapLibre is screenshotted from its WebGL canvas.
+ * stitched from the already-loaded tile <img> elements and the canvas tiles
+ * of offline region layers (cross-origin taint is detected and reported,
+ * never a silent blank), vectors are drawn from the data model, and
+ * MapLibre is screenshotted from its WebGL canvas.
  */
 
 export interface OverlayToggles {
@@ -65,16 +66,22 @@ export function captureLeafletBaseCanvas(
   ctx.scale(scale, scale);
 
   const crect = container.getBoundingClientRect();
-  const imgs = Array.from(
-    container.querySelectorAll<HTMLImageElement>("img.leaflet-tile, .leaflet-image-layer img"),
+  // DOM order is render order (base tiles first, region canvases on top),
+  // so stitching in query order composites the layers correctly.
+  const tiles = Array.from(
+    container.querySelectorAll<HTMLImageElement | HTMLCanvasElement>(
+      "img.leaflet-tile, canvas.leaflet-tile, .leaflet-image-layer img",
+    ),
   );
-  if (imgs.length === 0) throw new MapCaptureError("No map tiles are loaded");
+  if (tiles.length === 0) throw new MapCaptureError("No map tiles are loaded");
 
-  for (const img of imgs) {
-    if (!img.complete || img.naturalWidth === 0) {
+  for (const tile of tiles) {
+    const sourceWidth = tile instanceof HTMLCanvasElement ? tile.width : tile.naturalWidth;
+    const loaded = tile instanceof HTMLCanvasElement ? sourceWidth > 0 : tile.complete;
+    if (!loaded || sourceWidth === 0) {
       throw new MapCaptureError("Some map tiles have not loaded yet");
     }
-    const r = img.getBoundingClientRect();
+    const r = tile.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) continue;
     const x = r.left - crect.left;
     const y = r.top - crect.top;
@@ -84,11 +91,12 @@ export function captureLeafletBaseCanvas(
     const dw = Math.min(x + r.width, w) - dx;
     const dh = Math.min(y + r.height, h) - dy;
     if (dw <= 0 || dh <= 0) continue;
-    const sx = ((dx - x) / r.width) * img.naturalWidth;
-    const sy = ((dy - y) / r.height) * img.naturalHeight;
-    const sw = (dw / r.width) * img.naturalWidth;
-    const sh = (dh / r.height) * img.naturalHeight;
-    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+    const sourceHeight = tile instanceof HTMLCanvasElement ? tile.height : tile.naturalHeight;
+    const sx = ((dx - x) / r.width) * sourceWidth;
+    const sy = ((dy - y) / r.height) * sourceHeight;
+    const sw = (dw / r.width) * sourceWidth;
+    const sh = (dh / r.height) * sourceHeight;
+    ctx.drawImage(tile, sx, sy, sw, sh, dx, dy, dw, dh);
   }
 
   // Taint probe: reading pixels throws when tiles lacked CORS headers.

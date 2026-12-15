@@ -16,6 +16,11 @@ const config: CapacitorConfig = {
     // https scheme gives the WebView a secure context (IndexedDB, crypto,
     // service APIs) while assets stay bundled/work offline.
     androidScheme: "https",
+    // Spike builds only (PMILES emulator harness): CAPACITOR_SPIKE_URL
+    // start-page override, e.g. https://localhost/pmtiles-spike.
+    ...(process.env["CAPACITOR_SPIKE_URL"]
+      ? { url: process.env["CAPACITOR_SPIKE_URL"] }
+      : {}),
   },
 };
 
