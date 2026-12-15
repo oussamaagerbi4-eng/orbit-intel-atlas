@@ -7,12 +7,16 @@ import { loadAppData, type MapBookmark } from "@/lib/dataStore";
 import { getDB, getFileBlob, putData } from "@/lib/fileStore";
 import { importFile, listStoredFiles, retrieveFileBlob } from "@/lib/fileService";
 import {
+  MAX_MARKER_ATTACHMENT_BYTES,
   MAX_MARKER_PHOTO_BYTES,
+  cleanupUnusedOwnedFiles,
   cleanupUnusedPhoto,
   photoUsedElsewhere,
   releaseMarkerPhotoUrl,
   resolveMarkerPhotoUrl,
+  storeMarkerAttachment,
   storeMarkerPhoto,
+  validateMarkerAttachmentFile,
   validateMarkerPhotoFile,
 } from "@/lib/markerPhotos";
 
@@ -142,6 +146,12 @@ describe("shared photo cleanup", () => {
   });
 });
 
+function namedBlob(content: string | Uint8Array, name: string, type: string): File {
+  const blob = new NodeBlob([content], { type });
+  Object.defineProperty(blob, "name", { value: name });
+  return blob as unknown as File;
+}
+
 function namedJpeg(name: string): File {
   const blob = new NodeBlob([jpegBytes], { type: "image/jpeg" });
   Object.defineProperty(blob, "name", { value: name });
@@ -185,12 +195,75 @@ describe("user-file ownership (data-loss regression)", () => {
   });
 });
 
+describe("marker attachments (owned files)", () => {
+  it("validates size cap and MIME types", () => {
+    expect(
+      validateMarkerAttachmentFile(new File(["x"], "big.pdf", { type: "application/pdf" })),
+    ).toBeUndefined();
+    expect(
+      validateMarkerAttachmentFile({
+        size: MAX_MARKER_ATTACHMENT_BYTES + 1,
+        type: "application/pdf",
+        name: "big.pdf",
+      }),
+    ).toBe("too-large");
+    expect(
+      validateMarkerAttachmentFile(
+        new File(["x"], "setup.exe", { type: "application/x-msdownload" }),
+      ),
+    ).toBe("unsupported-type");
+  });
+
+  it("stores a unique owned copy even when identical bytes already exist as a user file", async () => {
+    const userFile = namedJpeg("user-copy.jpg");
+    const userImport = await importFile(userFile, "workspace", null);
+    expect(userImport.ok).toBe(true);
+
+    const stored = await storeMarkerAttachment(
+      namedBlob("%PDF-fake", "doc.pdf", "application/pdf"),
+    );
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) return;
+    expect(stored.photoId).not.toBe(userImport.file!.id);
+    const meta = (await listStoredFiles()).find((f) => f.id === stored.photoId);
+    expect(meta?.markerOwned).toBe(true);
+
+    await cleanupUnusedOwnedFiles([stored.photoId], [], undefined);
+    expect(await retrieveFileBlob(stored.photoId)).toBeNull();
+    expect(await retrieveFileBlob(userImport.file!.id)).not.toBeNull();
+  });
+
+  it("cleanupUnusedOwnedFiles respects photoIds/attachmentIds references from other markers", async () => {
+    const stored = await storeMarkerAttachment(
+      namedBlob("%PDF-fake", "shared.pdf", "application/pdf"),
+    );
+    expect(stored.ok).toBe(true);
+    if (!stored.ok) return;
+    const bookmarks = [
+      { id: "a", attachmentIds: [stored.photoId] },
+      { id: "b", photoIds: [stored.photoId] },
+    ];
+    await cleanupUnusedOwnedFiles([stored.photoId], bookmarks, "a");
+    expect(await retrieveFileBlob(stored.photoId)).not.toBeNull();
+    await cleanupUnusedOwnedFiles([stored.photoId], [], undefined);
+    expect(await retrieveFileBlob(stored.photoId)).toBeNull();
+  });
+});
+
 describe("backup round-trip with marker photos (real IndexedDB)", () => {
   it("export → wipe → restore re-links photoId to the same bytes; old backups still load", async () => {
     const stored = await storeMarkerPhoto(jpegFile());
     expect(stored.ok).toBe(true);
     if (!stored.ok) return;
     const photoId = stored.photoId;
+    const extraPhoto = await storeMarkerPhoto(jpegFile());
+    expect(extraPhoto.ok).toBe(true);
+    if (!extraPhoto.ok) return;
+    const attachment = await storeMarkerAttachment(
+      namedBlob("%PDF-fake", "doc.pdf", "application/pdf"),
+    );
+    expect(attachment.ok).toBe(true);
+    if (!attachment.ok) return;
 
     await putData("appData", {
       language: "ar",
@@ -206,6 +279,9 @@ describe("backup round-trip with marker photos (real IndexedDB)", () => {
           createdAt: 1,
           updatedAt: 1,
           photoId,
+          photoIds: [extraPhoto.photoId],
+          attachmentIds: [attachment.photoId],
+          eventDate: "2026-12-20",
         },
         {
           id: "bm_plain",
@@ -228,8 +304,15 @@ describe("backup round-trip with marker photos (real IndexedDB)", () => {
 
     await importBackup(json, "full");
     const restored = await loadAppData();
-    expect(restored.bookmarks.find((b) => b.id === "bm_photo")?.photoId).toBe(photoId);
+    const restoredBm = restored.bookmarks.find((b) => b.id === "bm_photo");
+    expect(restoredBm?.photoId).toBe(photoId);
+    expect(restoredBm?.photoIds).toEqual([extraPhoto.photoId]);
+    expect(restoredBm?.attachmentIds).toEqual([attachment.photoId]);
+    expect(restoredBm?.eventDate).toBe("2026-12-20");
     expect(restored.bookmarks.find((b) => b.id === "bm_plain")?.photoId).toBeUndefined();
+    const restoredAttachment = await retrieveFileBlob(attachment.photoId);
+    expect(restoredAttachment).not.toBeNull();
+    expect(new TextDecoder().decode(await restoredAttachment!.arrayBuffer())).toBe("%PDF-fake");
 
     const blob = await retrieveFileBlob(photoId);
     expect(blob).not.toBeNull();

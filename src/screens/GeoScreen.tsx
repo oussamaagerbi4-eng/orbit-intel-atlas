@@ -42,11 +42,15 @@ import { MapReportPanel } from '@/components/MapReportPanel';
 import { LayerManager, type LayerItemRef } from '@/components/LayerManager';
 import { ColorRow } from '@/components/ColorRow';
 import { MarkerPhotoPicker } from '@/components/MarkerPhotoPicker';
+import { DatePickerSheet } from '@/components/DatePickerSheet';
+import { PointDetailSheet } from '@/components/PointDetailSheet';
 import {
+  cleanupUnusedOwnedFiles,
   cleanupUnusedPhoto,
   releaseAllMarkerPhotoUrls,
   resolveMarkerPhotoUrl,
 } from '@/lib/markerPhotos';
+import { renderHeatToCanvas, sampleHeatPoints } from '@/lib/heat';
 import {
   MapCaptureError,
   niceScaleBar,
@@ -74,6 +78,7 @@ import {
   formatDD,
   formatDMS,
   formatDistance,
+  bookmarkInTimeline,
   effectiveMarkerStyle,
   markerPhotoHtml,
   markerSvgHtml,
@@ -159,6 +164,7 @@ interface MarkerForm {
   color: string;
   size: number;
   photoId?: string | undefined;
+  eventDate: string;
 }
 
 interface ShapeForm {
@@ -194,8 +200,28 @@ export function GeoPage() {
   const [draft, setDraft] = useState<LatLng[]>([]);
   const [editingRouteId, setEditingRouteId] = useState<string | null>(null);
   const [markerForm, setMarkerForm] = useState<MarkerForm | null>(null);
+  // Photo files picked during the current create-form session, so cancelling
+  // (or replacing them before saving) can delete their marker-owned blobs
+  // instead of leaving orphan workspace files behind.
+  const pickedFormPhotosRef = useRef<string[]>([]);
+
+  function cancelMarkerForm() {
+    const picked = pickedFormPhotosRef.current;
+    pickedFormPhotosRef.current = [];
+    setMarkerForm(null);
+    if (picked.length > 0) {
+      void cleanupUnusedOwnedFiles(picked, data.bookmarks, markerForm?.id ?? undefined);
+    }
+  }
+
+  function handleFormPhotoPick(pid: string | undefined) {
+    if (!markerForm) return;
+    if (pid && pid !== markerForm.photoId) pickedFormPhotosRef.current.push(pid);
+    setMarkerForm({ ...markerForm, photoId: pid });
+  }
   const [pendingDelete, setPendingDelete] = useState<{ kind: 'bookmarks' | 'routes' | 'polygons'; id: string } | null>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const modalOpenRef = useRef(false);
   const [shapeForm, setShapeForm] = useState<ShapeForm | null>(null);
 
@@ -326,7 +352,7 @@ export function GeoPage() {
           return;
         }
         const def = CATEGORY_DEFAULTS.general;
-        setMarkerForm({ id: null, lat: p[0], lng: p[1], zoom: map!.getZoom(), name: '', note: '', category: 'general', icon: def.icon, color: def.color, size: MARKER_DEFAULT_SIZE });
+        setMarkerForm({ id: null, lat: p[0], lng: p[1], zoom: map!.getZoom(), name: '', note: '', category: 'general', icon: def.icon, color: def.color, size: MARKER_DEFAULT_SIZE, eventDate: '' });
       });
 
       sizeRo = new ResizeObserver(() => mapRef.current?.invalidateSize({ animate: false }));
@@ -375,7 +401,9 @@ export function GeoPage() {
     if (g) {
       g.clearLayers();
       if (vis.markers) {
-        const visibleBookmarks = data.bookmarks.filter((b) => isVisible(b, data.geoFolders));
+        const visibleBookmarks = data.bookmarks.filter(
+          (b) => isVisible(b, data.geoFolders) && bookmarkInTimeline(b, settings.timeline),
+        );
         void (async () => {
           const urls = new Map<string, string | null>();
           await Promise.all(
@@ -404,7 +432,7 @@ export function GeoPage() {
               .addTo(group);
             m.on('click', () => {
               if (toolRef.current !== 'none') return;
-              setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: style.icon, color: style.color, size: style.size, photoId: b.photoId });
+              setDetailId(b.id);
             });
             m.on('dragend', () => {
               const ll = m.getLatLng();
@@ -420,7 +448,54 @@ export function GeoPage() {
     return () => {
       cancelled = true;
     };
-  }, [data.bookmarks, data.geoFolders, vis.markers, tool, mapReady, mutate]);
+  }, [data.bookmarks, data.geoFolders, vis.markers, tool, mapReady, mutate, settings.timeline]);
+
+  // Heatmap overlay: a half-resolution canvas (pointer-events none, below
+  // the marker pane) redrawn on pan/zoom end. Points are the same visible
+  // bookmarks as the markers (folders + timeline respected); nothing stored.
+  useEffect(() => {
+    const container = containerRef.current;
+    const map = mapRef.current;
+    if (!container || !map || vis.heatmap !== true) return;
+    if (typeof map.latLngToContainerPoint !== 'function') return;
+    const canvas = document.createElement('canvas');
+    canvas.setAttribute('data-heat', 'true');
+    canvas.style.cssText =
+      'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:450;';
+    container.appendChild(canvas);
+    let raf = 0;
+    const draw = () => {
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      if (!w || !h) return;
+      const scale = 0.5;
+      canvas.width = Math.max(1, Math.round(w * scale));
+      canvas.height = Math.max(1, Math.round(h * scale));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const visible = sampleHeatPoints(
+        data.bookmarks.filter(
+          (b) => isVisible(b, data.geoFolders) && bookmarkInTimeline(b, settings.timeline),
+        ),
+      );
+      const pts = visible.map((b) => {
+        const p = map.latLngToContainerPoint([b.lat, b.lng]);
+        return { x: p.x * scale, y: p.y * scale };
+      });
+      renderHeatToCanvas(ctx, pts, canvas.width, canvas.height, 42 * scale);
+    };
+    const schedule = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(draw);
+    };
+    draw();
+    map.on('moveend zoomend resize', schedule);
+    return () => {
+      cancelAnimationFrame(raf);
+      if (typeof map.off === 'function') map.off('moveend zoomend resize', schedule);
+      canvas.remove();
+    };
+  }, [vis.heatmap, data.bookmarks, data.geoFolders, settings.timeline, mapReady]);
 
   // Saved routes
   useEffect(() => {
@@ -578,14 +653,7 @@ export function GeoPage() {
   // existing side-list pencils; zoom mirrors the list click behavior.
   function selectLayerItem(ref: LayerItemRef) {
     if (ref.kind === 'marker') {
-      const b = data.bookmarks.find((x) => x.id === ref.id);
-      if (!b) return;
-      const cat = b.category ?? 'general';
-      const style = effectiveMarkerStyle(b);
-      setMarkerForm({
-        id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note,
-        category: cat, icon: style.icon, color: style.color, size: style.size, photoId: b.photoId,
-      });
+      setDetailId(ref.id);
     } else if (ref.kind === 'route') {
       setTool('none');
       setEditingRouteId(ref.id);
@@ -667,7 +735,7 @@ export function GeoPage() {
       const saved = await mutate((d) => ({
         ...d,
         bookmarks: d.bookmarks.map((x) =>
-          x.id === f.id ? { ...x, name: f.name.trim(), note: f.note, category: f.category, icon: f.icon, color: f.color, iconSize: f.size, photoId: f.photoId, updatedAt: now } : x
+          x.id === f.id ? { ...x, name: f.name.trim(), note: f.note, category: f.category, icon: f.icon, color: f.color, iconSize: f.size, photoId: f.photoId, eventDate: f.eventDate || undefined, updatedAt: now } : x
         ),
       }));
       if (!saved) return;
@@ -688,11 +756,18 @@ export function GeoPage() {
         color: f.color,
         iconSize: f.size,
         photoId: f.photoId,
+        eventDate: f.eventDate || undefined,
         updatedAt: now,
       };
       const saved = await mutate((d) => ({ ...d, bookmarks: [...d.bookmarks, b] }));
       if (!saved) return;
       showToast(t(lang, 'bookmarkAdded'));
+    }
+    // Picks replaced before saving are no longer referenced anywhere.
+    const leftoverPicks = pickedFormPhotosRef.current.filter((id) => id !== f.photoId);
+    pickedFormPhotosRef.current = [];
+    if (leftoverPicks.length > 0) {
+      void cleanupUnusedOwnedFiles(leftoverPicks, data.bookmarks, f.id ?? undefined);
     }
     setMarkerForm(null);
   }
@@ -725,11 +800,22 @@ export function GeoPage() {
           if (img.naturalWidth > 0) photoImages.set(b.id, img);
         }),
     );
+    if (settings.visibility.heatmap === true) {
+      const heatPts = sampleHeatPoints(
+        data.bookmarks.filter(
+          (b) => isVisible(b, data.geoFolders) && bookmarkInTimeline(b, settings.timeline),
+        ),
+      ).map((b) => {
+        const p = map.latLngToContainerPoint([b.lat, b.lng]);
+        return { x: p.x, y: p.y };
+      });
+      renderHeatToCanvas(ctx, heatPts, container.clientWidth, container.clientHeight, 42);
+    }
     const points = drawLeafletOverlays(
       ctx,
       map,
       {
-        bookmarks: data.bookmarks,
+        bookmarks: data.bookmarks.filter((b) => bookmarkInTimeline(b, settings.timeline)),
         routes: data.routes,
         polygons: data.polygons,
         circles: data.circles,
@@ -929,6 +1015,7 @@ export function GeoPage() {
     ['routes', 'layerRoutes'],
     ['polygons', 'layerPolygons'],
     ['tunisiaOverlay', 'layerTunisia'],
+    ['heatmap', 'layerHeatmap'],
   ];
 
   return (
@@ -1202,7 +1289,7 @@ export function GeoPage() {
                       </button>
                       <button
                         onClick={() =>
-                          setMarkerForm({ id: b.id, lat: b.lat, lng: b.lng, zoom: b.zoom, name: b.name, note: b.note, category: cat, icon: effectiveMarkerStyle(b).icon, color: effectiveMarkerStyle(b).color, size: effectiveMarkerStyle(b).size, photoId: b.photoId })
+                          setDetailId(b.id)
                         }
                         className="p-1.5 text-surface-400 hover:text-accent-500"
                         aria-label={t(lang, 'edit')}
@@ -1315,7 +1402,7 @@ export function GeoPage() {
       </div>
 
       {/* Marker modal (new or edit) */}
-      <Modal open={!!markerForm} onClose={() => setMarkerForm(null)} title={t(lang, markerForm?.id ? 'editMarker' : 'addBookmark')} width="max-w-md">
+      <Modal open={!!markerForm} onClose={cancelMarkerForm} title={t(lang, markerForm?.id ? 'editMarker' : 'addBookmark')} width="max-w-md">
         {markerForm && (
           <div className="space-y-3">
             <input
@@ -1333,10 +1420,7 @@ export function GeoPage() {
               rows={2}
               className={fieldCls}
             />
-            <MarkerPhotoPicker
-              photoId={markerForm.photoId}
-              onChange={(pid) => setMarkerForm({ ...markerForm, photoId: pid })}
-            />
+            <MarkerPhotoPicker photoId={markerForm.photoId} onChange={handleFormPhotoPick} />
             <label className="block text-xs text-surface-400">
               {t(lang, 'geoCategory')}
               <CustomSelect
@@ -1348,6 +1432,15 @@ export function GeoPage() {
                 ariaLabel={t(lang, 'geoCategory')}
                 options={GEO_CATEGORIES.map((c) => ({ value: c, label: t(lang, catKey(c)) }))}
                 className={`${fieldCls} mt-1 text-surface-900 dark:text-surface-100 flex items-center justify-between gap-2 cursor-pointer`}
+              />
+            </label>
+            <label className="block text-xs text-surface-400">
+              {t(lang, 'eventDate')}
+              <DatePickerSheet
+                value={markerForm.eventDate}
+                onChange={(v) => setMarkerForm({ ...markerForm, eventDate: v })}
+                ariaLabel={t(lang, 'eventDate')}
+                className={`${fieldCls} mt-1 flex items-center justify-between gap-2 cursor-pointer`}
               />
             </label>
             <div>
@@ -1388,7 +1481,7 @@ export function GeoPage() {
               {formatDD(markerForm.lat, markerForm.lng)} · {formatDMS(markerForm.lat, markerForm.lng)}
             </p>
             <div className="flex justify-end gap-2 pt-1">
-              <button onClick={() => setMarkerForm(null)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
+              <button onClick={cancelMarkerForm} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
                 {t(lang, 'cancel')}
               </button>
               <button
@@ -1482,6 +1575,10 @@ export function GeoPage() {
       </Modal>
 
       <MapReportPanel open={reportOpen} onClose={() => setReportOpen(false)} getScene={getReportScene} />
+
+      {detailId && (
+        <PointDetailSheet key={detailId} bookmarkId={detailId} onClose={() => setDetailId(null)} />
+      )}
 
       <ConfirmDialog
         open={!!pendingDelete}

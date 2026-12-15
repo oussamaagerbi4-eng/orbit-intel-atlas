@@ -92,6 +92,8 @@ export interface ReportPoint {
   color?: string;
   /** Preformatted distance/area label (routes/zones), shown when enabled. */
   extraLabel?: string | undefined;
+  /** Preformatted event date label (markers), shown in labels/table. */
+  dateLabel?: string | undefined;
 }
 
 export interface ReportLegendEntry {
@@ -169,6 +171,14 @@ export function pointsInBounds<T extends { lat: number; lng: number }>(
   return points.filter(
     (p) => p.lat <= b.north && p.lat >= b.south && p.lng <= b.east && p.lng >= b.west,
   );
+}
+
+/** Localized medium date for a YYYY-MM-DD event key (Africa/Tunis calendar). */
+export function formatEventDateLabel(eventDate: string, lang: Lang): string {
+  return new Intl.DateTimeFormat(lang === "ar" ? "ar-TN" : "fr-FR", {
+    dateStyle: "medium",
+    timeZone: "Africa/Tunis",
+  }).format(new Date(`${eventDate}T12:00:00+01:00`));
 }
 
 export function formatReportCoords(lat: number, lng: number): string {
@@ -340,6 +350,7 @@ export function composeReportCanvas(
     if (settings.showNotes) {
       lines.push({ text: p.name });
       if (p.note) lines.push({ text: p.note });
+      if (p.dateLabel) lines.push({ text: p.dateLabel });
     }
     if (settings.showDistancesAreas && p.extraLabel) lines.push({ text: p.extraLabel });
     if (settings.showCoordinates) lines.push({ text: formatReportCoords(p.lat, p.lng), ltr: true });
@@ -486,6 +497,7 @@ export function composeReportCanvas(
     ctx.font = "12px Inter, Cairo, sans-serif";
     for (const row of shownRows) {
       let line = `${row.name} — ${formatReportCoords(row.lat, row.lng)}`;
+      if (row.dateLabel) line += ` · ${row.dateLabel}`;
       if (row.extraLabel) line += ` · ${row.extraLabel}`;
       if (row.note) line += ` · ${row.note}`;
       ctx.direction = rtl ? "rtl" : "ltr";

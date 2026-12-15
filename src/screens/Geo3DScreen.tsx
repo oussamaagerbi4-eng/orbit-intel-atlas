@@ -42,6 +42,7 @@ import {
   formatDD,
   formatDistance,
   formatDMS,
+  bookmarkInTimeline,
   effectiveMarkerStyle,
   haversineDistance,
   markerPhotoHtml,
@@ -70,11 +71,13 @@ import { ensureRTLTextPlugin, offlineTileTemplate, onDemLoadStatus, registerOffl
 // package subpath.
 import rtlTextPluginUrl from "../../node_modules/@mapbox/mapbox-gl-rtl-text/dist/mapbox-gl-rtl-text.js?url";
 import { exportGeoToKml, importKmlOrKmzFile } from "@/lib/kml";
+import { heatMapLibreColorExpression, sampleHeatPoints } from "@/lib/heat";
 import { MapReportPanel } from "@/components/MapReportPanel";
 import { LayerManager } from "@/components/LayerManager";
 import { ColorRow } from "@/components/ColorRow";
 import { MarkerSizeControl } from "@/components/MarkerSizeControl";
 import { MarkerPhotoPicker } from "@/components/MarkerPhotoPicker";
+import { PointDetailSheet } from "@/components/PointDetailSheet";
 import {
   cleanupUnusedPhoto,
   releaseAllMarkerPhotoUrls,
@@ -82,6 +85,7 @@ import {
 } from "@/lib/markerPhotos";
 import {
   MapCaptureError,
+  formatEventDateLabel,
   niceScaleBar,
   type ReportLegendEntry,
   type ReportPoint,
@@ -207,6 +211,7 @@ function buildStyle(): maplibregl.StyleSpecification {
       },
       lines: { type: "geojson", data: emptyFc },
       zones: { type: "geojson", data: emptyFc },
+      heatpts: { type: "geojson", data: emptyFc },
       draft: { type: "geojson", data: emptyFc },
       govbound: { type: "geojson", data: emptyFc },
       delbound: { type: "geojson", data: emptyFc },
@@ -270,6 +275,30 @@ function buildStyle(): maplibregl.StyleSpecification {
         type: "line",
         source: "delbound",
         paint: { "line-color": "#f59e0b", "line-width": 0.8, "line-opacity": 0.45, "line-dasharray": [1, 1.4] },
+      },
+      {
+        // Marker density heatmap (OFF by default): native MapLibre heat
+        // layer over the visible bookmarks; data set only while enabled.
+        id: "heatmap",
+        type: "heatmap",
+        source: "heatpts",
+        layout: { visibility: "none" },
+        paint: {
+          "heatmap-radius": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            0,
+            18,
+            10,
+            28,
+            16,
+            42,
+          ],
+          "heatmap-intensity": 1.1,
+          "heatmap-opacity": 0.85,
+          "heatmap-color": heatMapLibreColorExpression() as never,
+        },
       },
       {
         // 3D buildings prototype (online only, OFF by default): genuine
@@ -443,6 +472,7 @@ export function Geo3DPage() {
   const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState<PanelTab>(null);
   const [reportOpen, setReportOpen] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
   const [cursor, setCursor] = useState<{ lat: number; lng: number; ele: number | null } | null>(
     null,
   );
@@ -969,6 +999,32 @@ export function Geo3DPage() {
     map.setLayoutProperty("gov-label", "text-field", ["get", lang === "ar" ? "name_ar" : "name"]);
   }, [lang, mapReady]);
 
+  // Heatmap: OFF unless explicitly enabled (undefined counts as OFF). Points
+  // come from the same visible-bookmark filter as the markers (folders +
+  // timeline), so the density always matches what is on screen.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    map.setLayoutProperty("heatmap", "visibility", vis.heatmap === true ? "visible" : "none");
+    const src = map.getSource("heatpts") as maplibregl.GeoJSONSource | undefined;
+    if (!src) return;
+    if (vis.heatmap !== true) {
+      src.setData(emptyFc as never);
+      return;
+    }
+    const visible = sampleHeatPoints(
+      data.bookmarks.filter((b) => isVisible(b, folders) && bookmarkInTimeline(b, settings.timeline)),
+    );
+    src.setData({
+      type: "FeatureCollection",
+      features: visible.map((b) => ({
+        type: "Feature" as const,
+        properties: {},
+        geometry: { type: "Point" as const, coordinates: [b.lng, b.lat] },
+      })),
+    } as never);
+  }, [vis.heatmap, data.bookmarks, folders, settings.timeline, mapReady]);
+
   // --- Offline tile packs --------------------------------------------------
   const refreshPacks = useCallback(async () => {
     try {
@@ -1355,13 +1411,15 @@ export function Geo3DPage() {
       linesSrc?.setData(gj.lines as never);
       zonesSrc?.setData(gj.zones as never);
       const markerDisplays: Array<[HTMLElement, string]> = [];
-      if (!toggles.markers) {
-        markersRef.current.forEach((m) => {
-          const el = m.getElement();
-          markerDisplays.push([el, el.style.display]);
-          el.style.display = "none";
-        });
-      }
+      markersRef.current.forEach((m, id) => {
+        const b = data.bookmarks.find((x) => x.id === id);
+        const hide =
+          !toggles.markers || (b !== undefined && !bookmarkInTimeline(b, settings.timeline));
+        if (!hide) return;
+        const el = m.getElement();
+        markerDisplays.push([el, el.style.display]);
+        el.style.display = "none";
+      });
       return () => {
         if (savedLines) linesSrc?.setData(savedLines as never);
         if (savedZones) zonesSrc?.setData(savedZones as never);
@@ -1382,7 +1440,7 @@ export function Geo3DPage() {
 
     if (toggles.markers) {
       for (const b of data.bookmarks) {
-        if (!isVisible(b, data.geoFolders)) continue;
+        if (!isVisible(b, data.geoFolders) || !bookmarkInTimeline(b, settings.timeline)) continue;
         const p = project(b.lat, b.lng);
         if (!inView(p.x, p.y)) continue;
         const cat = b.category ?? "general";
@@ -1393,6 +1451,7 @@ export function Geo3DPage() {
           lat: b.lat,
           lng: b.lng,
           note: b.note || undefined,
+          dateLabel: b.eventDate ? formatEventDateLabel(b.eventDate, lang) : undefined,
           kind: "marker",
           color: b.color ?? CATEGORY_DEFAULTS[cat].color,
         });
@@ -1524,7 +1583,9 @@ export function Geo3DPage() {
       markersRef.current.forEach((m) => m.remove());
       markersRef.current.clear();
       if (vis.markers) {
-        const visibleBookmarks = data.bookmarks.filter((b) => isVisible(b, folders));
+        const visibleBookmarks = data.bookmarks.filter(
+          (b) => isVisible(b, folders) && bookmarkInTimeline(b, settings.timeline),
+        );
         void (async () => {
           const urls = new Map<string, string | null>();
           await Promise.all(
@@ -1545,7 +1606,10 @@ export function Geo3DPage() {
             el.title = b.name;
             el.addEventListener("click", (ev) => {
               ev.stopPropagation();
-              if (live.current.tool === "none") selectFeature({ kind: "marker", id: b.id });
+              if (live.current.tool === "none") {
+                selectFeature({ kind: "marker", id: b.id });
+                setDetailId(b.id);
+              }
             });
             const marker = new maplibregl.Marker({ element: el, draggable: isSel })
               .setLngLat([b.lng, b.lat])
@@ -1567,7 +1631,7 @@ export function Geo3DPage() {
     return () => {
       cancelled = true;
     };
-  }, [data.bookmarks, folders, vis.markers, selected, mapReady, mutate, selectFeature]);
+  }, [data.bookmarks, folders, vis.markers, selected, mapReady, mutate, selectFeature, settings.timeline]);
 
   // --- Vertex / radius handles (editing) ----------------------------------
   useEffect(() => {
@@ -2039,7 +2103,12 @@ export function Geo3DPage() {
                 aria-label={ic}
                 className={`rounded-full ${it.icon === ic ? "ring-2 ring-accent-500" : "opacity-70"}`}
                 dangerouslySetInnerHTML={{
-                  __html: markerSvgHtml(ic, effectiveMarkerStyle(it).color, false, effectiveMarkerStyle(it).size),
+                  __html: markerSvgHtml(
+                    ic,
+                    effectiveMarkerStyle(it).color,
+                    false,
+                    effectiveMarkerStyle(it).size,
+                  ),
                 }}
               />
             ))}
@@ -2511,6 +2580,10 @@ export function Geo3DPage() {
 
         <MapReportPanel open={reportOpen} onClose={() => setReportOpen(false)} getScene={getReportScene} />
 
+        {detailId && (
+          <PointDetailSheet key={detailId} bookmarkId={detailId} onClose={() => setDetailId(null)} />
+        )}
+
         {/* Side / bottom panel */}
         {tab && (
           <div className="absolute z-20 bottom-0 inset-x-0 max-h-[58%] lg:inset-y-0 lg:right-auto lg:left-0 lg:w-80 lg:max-h-none glass backdrop-blur-xl flex flex-col rounded-t-2xl lg:rounded-none">
@@ -2581,6 +2654,7 @@ export function Geo3DPage() {
                         ["governorates", "layerGovernorates"],
                         ["delegations", "layerDelegations"],
                         ["buildings", "layerBuildings3d"],
+                        ["heatmap", "layerHeatmap"],
                       ] as Array<[keyof typeof vis, TranslationKey]>
                     ).map(([k, label]) => (
                       <button
@@ -2725,7 +2799,10 @@ export function Geo3DPage() {
               {tab === "layers" && (
                 <>
                   <LayerManager
-                    onSelect={(ref) => selectFeature(ref)}
+                    onSelect={(ref) => {
+                      selectFeature(ref);
+                      if (ref.kind === "marker") setDetailId(ref.id);
+                    }}
                     onZoom={(ref) => zoomTo(ref)}
                   />
                   <div className="grid grid-cols-2 gap-2">

@@ -26,6 +26,7 @@ import {
 } from "@/lib/geoFolders";
 import { cleanupUnusedPhoto } from "@/lib/markerPhotos";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { TimelineBar } from "./TimelineBar";
 import { Sheet } from "./Sheet";
 
 export type LayerItemKind = "marker" | "route" | "zone" | "circle";
@@ -469,6 +470,8 @@ export function LayerManager({
         <Folder size={15} className="text-accent-500" />
         {t(lang, "layerManager")}
       </h3>
+
+      <TimelineBar />
 
       <form
         className="flex gap-2 mb-3"

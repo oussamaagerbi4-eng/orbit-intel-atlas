@@ -90,6 +90,12 @@ export interface MapBookmark {
   iconSize?: number | undefined;
   /** Optional/additive StoredFile id of the marker photo (local blob); absent = glyph marker. */
   photoId?: string | undefined;
+  /** Optional/additive extra marker-owned photo ids (gallery beyond the main photo). */
+  photoIds?: string[] | undefined;
+  /** Optional/additive marker-owned attachment file ids (documents/data). */
+  attachmentIds?: string[] | undefined;
+  /** Optional/additive event date (YYYY-MM-DD) shown in the point detail card/reports. */
+  eventDate?: string | undefined;
   updatedAt?: number;
   /** Folder in the 3D workspace ("My Places" style). */
   folderId?: string;
@@ -167,6 +173,8 @@ export interface GeoLayerVisibility {
   delegations?: boolean | undefined;
   /** Optional 3D buildings layer (undefined = OFF; unlike the flags above). */
   buildings?: boolean | undefined;
+  /** Optional heatmap layer over visible bookmarks (undefined = OFF). */
+  heatmap?: boolean | undefined;
 }
 
 /** Last 3D-map camera position, restored when returning to Geo3D. Center is [lng, lat]. */
@@ -181,6 +189,18 @@ export interface GeoCamera {
 export type DistanceUnitPreference = 'auto' | 'm' | 'km';
 export type AreaUnitPreference = 'auto' | 'm2' | 'ha' | 'km2';
 
+/**
+ * Optional timeline filter for dated markers (bookmarks with eventDate).
+ * Absent = disabled (everything shows, today's behavior); month null = whole year.
+ */
+export interface TimelineSettings {
+  enabled: boolean;
+  year: number;
+  month: number | null;
+  /** Optional/additive: undated markers stay visible while filtering (default ON; only explicit false hides them). */
+  showUndated?: boolean | undefined;
+}
+
 export interface GeoSettings {
   baseLayer: MapBaseLayer;
   visibility: GeoLayerVisibility;
@@ -188,6 +208,8 @@ export interface GeoSettings {
   /** Optional/additive: older records without these load as "auto". */
   distanceUnit?: DistanceUnitPreference | undefined;
   areaUnit?: AreaUnitPreference | undefined;
+  /** Optional/additive: older records without it load as disabled. */
+  timeline?: TimelineSettings | undefined;
 }
 
 export interface AppData {
@@ -275,6 +297,33 @@ function validAreaUnit(v: unknown): AreaUnitPreference {
 }
 
 /**
+ * Timeline settings are optional/additive: anything malformed falls back to
+ * disabled with the current year (Africa/Tunis) and no month selected.
+ */
+function sanitizeTimeline(v: unknown): TimelineSettings | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const rec = v as Record<string, unknown>;
+  const nowYear = Number(new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Tunis" }).format(new Date()).slice(0, 4));
+  const rawYear = rec["year"];
+  const year =
+    typeof rawYear === "number" && Number.isFinite(rawYear) && rawYear >= 1970 && rawYear <= 2100
+      ? Math.round(rawYear)
+      : nowYear;
+  const rawMonth = rec["month"];
+  const month =
+    typeof rawMonth === "number" && Number.isInteger(rawMonth) && rawMonth >= 1 && rawMonth <= 12
+      ? rawMonth
+      : null;
+  return { enabled: rec["enabled"] === true, year, month, showUndated: rec["showUndated"] !== false };
+}
+
+function validEventDate(v: unknown): boolean {
+  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T12:00:00Z`);
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+/**
  * Repairs persisted marker appearance fields: invalid icon/color are dropped
  * (renderers fall back to category defaults) and iconSize is clamped into
  * 16–72px or dropped (-> default 28). All other fields pass through.
@@ -290,6 +339,18 @@ function sanitizeBookmark(b: MapBookmark): MapBookmark {
   if (out.photoId !== undefined && (typeof out.photoId !== "string" || !out.photoId)) {
     delete out.photoId;
   }
+  for (const key of ["photoIds", "attachmentIds"] as const) {
+    const list = out[key];
+    if (list !== undefined) {
+      if (!Array.isArray(list)) delete out[key];
+      else {
+        const cleaned = [...new Set(list.filter((v) => typeof v === "string" && v.length > 0))];
+        if (cleaned.length > 0) out[key] = cleaned;
+        else delete out[key];
+      }
+    }
+  }
+  if (out.eventDate !== undefined && !validEventDate(out.eventDate)) delete out.eventDate;
   return out;
 }
 
@@ -317,6 +378,7 @@ export async function loadAppData(): Promise<AppData> {
       // or backups) safely default to "auto".
       distanceUnit: validDistanceUnit(stored?.geoSettings?.distanceUnit),
       areaUnit: validAreaUnit(stored?.geoSettings?.areaUnit),
+      timeline: sanitizeTimeline(stored?.geoSettings?.timeline),
     },
     // Weather thresholds are additive and self-validating per field.
     weatherThresholds: sanitizeThresholds(stored?.weatherThresholds),

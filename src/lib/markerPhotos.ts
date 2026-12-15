@@ -54,6 +54,42 @@ export function validateMarkerPhotoFile(file: {
   return undefined;
 }
 
+export const MAX_MARKER_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+export const MARKER_ATTACHMENT_MIME_TYPES = [
+  ...MARKER_PHOTO_MIME_TYPES,
+  "application/pdf",
+  "text/plain",
+  "text/csv",
+  "application/json",
+  "application/zip",
+  "application/xml",
+  "text/xml",
+  "application/vnd.google-earth.kml+xml",
+  "application/gpx+xml",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/msword",
+  "application/vnd.ms-excel",
+  "application/vnd.ms-powerpoint",
+] as const;
+
+/** Validates an attachment file (documents/data) before anything is stored. */
+export function validateMarkerAttachmentFile(file: {
+  size: number;
+  type: string;
+  name?: string;
+}): MarkerPhotoError | undefined {
+  const mime = file.type || (file.name ? mimeFor(file.name) : "");
+  if (!(MARKER_ATTACHMENT_MIME_TYPES as readonly string[]).includes(mime)) {
+    return "unsupported-type";
+  }
+  if (file.size > MAX_MARKER_ATTACHMENT_BYTES) return "too-large";
+  if (file.size === 0) return "failed";
+  return undefined;
+}
+
 /**
  * Stores a validated photo blob locally and returns its file id.
  *
@@ -68,6 +104,17 @@ export function validateMarkerPhotoFile(file: {
 export async function storeMarkerPhoto(file: File): Promise<StoreMarkerPhotoResult> {
   const invalid = validateMarkerPhotoFile(file);
   if (invalid) return { ok: false, reason: invalid };
+  return storeOwnedFile(file);
+}
+
+/** Stores a validated attachment file as its own marker-owned blob. */
+export async function storeMarkerAttachment(file: File): Promise<StoreMarkerPhotoResult> {
+  const invalid = validateMarkerAttachmentFile(file);
+  if (invalid) return { ok: false, reason: invalid };
+  return storeOwnedFile(file);
+}
+
+async function storeOwnedFile(file: File): Promise<StoreMarkerPhotoResult> {
   try {
     const existing = await listStoredFiles();
     try {
@@ -116,13 +163,64 @@ export async function storeMarkerPhoto(file: File): Promise<StoreMarkerPhotoResu
   }
 }
 
-/** True when any bookmark other than `excludeId` references this photo. */
+type BookmarkFileRefs = Pick<MapBookmark, "id" | "photoId" | "photoIds" | "attachmentIds">;
+
+/** Every file id a bookmark references (main photo + gallery + attachments). */
+export function bookmarkFileIds(b: BookmarkFileRefs): string[] {
+  return [b.photoId, ...(b.photoIds ?? []), ...(b.attachmentIds ?? [])].filter(
+    (id): id is string => typeof id === "string" && id.length > 0,
+  );
+}
+
+/** True when any bookmark other than `excludeId` references this file. */
 export function photoUsedElsewhere(
-  bookmarks: Array<Pick<MapBookmark, "id" | "photoId">>,
+  bookmarks: BookmarkFileRefs[],
   photoId: string,
   excludeId?: string,
 ): boolean {
-  return bookmarks.some((b) => b.id !== excludeId && b.photoId === photoId);
+  return bookmarks.some((b) => b.id !== excludeId && bookmarkFileIds(b).includes(photoId));
+}
+
+/** True when any bookmark other than `excludeId` references this file (any kind). */
+export function fileUsedElsewhere(
+  bookmarks: BookmarkFileRefs[],
+  fileId: string,
+  excludeId?: string,
+): boolean {
+  return photoUsedElsewhere(bookmarks, fileId, excludeId);
+}
+
+/**
+ * Deletes marker-owned files that no bookmark references anymore (after the
+ * caller's mutation / excluding the marker being changed). Unowned or
+ * legacy files are never deleted — only their cached URL is released.
+ */
+export async function cleanupUnusedOwnedFiles(
+  fileIds: string[],
+  bookmarks: BookmarkFileRefs[],
+  excludeId?: string,
+): Promise<void> {
+  for (const fileId of new Set(fileIds)) {
+    if (!fileId || fileUsedElsewhere(bookmarks, fileId, excludeId)) continue;
+    releaseMarkerPhotoUrl(fileId);
+    const rec = await getStoredFile(fileId).catch(() => null);
+    if (!rec?.markerOwned) continue;
+    await deleteStoredFile(fileId).catch(() => undefined);
+  }
+}
+
+/** Downloads a stored marker file (photo or attachment) via anchor save. */
+export async function openOwnedFile(fileId: string): Promise<boolean> {
+  const rec = await getStoredFile(fileId).catch(() => null);
+  const url = await resolveMarkerPhotoUrl(fileId);
+  if (!url) return false;
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = rec?.name || fileId;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  return true;
 }
 
 /**
@@ -132,17 +230,11 @@ export function photoUsedElsewhere(
  */
 export async function cleanupUnusedPhoto(
   photoId: string | undefined,
-  bookmarks: Array<Pick<MapBookmark, "id" | "photoId">>,
+  bookmarks: BookmarkFileRefs[],
   excludeId?: string,
 ): Promise<void> {
-  if (!photoId || photoUsedElsewhere(bookmarks, photoId, excludeId)) return;
-  releaseMarkerPhotoUrl(photoId);
-  // Only ever delete marker-owned files. A user file that an older build
-  // linked to a marker via content dedupe (no markerOwned flag) — or any
-  // other pre-existing file — must survive marker cleanup untouched.
-  const rec = await getStoredFile(photoId).catch(() => null);
-  if (!rec?.markerOwned) return;
-  await deleteStoredFile(photoId).catch(() => undefined);
+  if (!photoId) return;
+  await cleanupUnusedOwnedFiles([photoId], bookmarks, excludeId);
 }
 
 // --- Object URL cache (shared by Geo2D/Geo3D; revoked on release/unmount) ---

@@ -17,7 +17,7 @@ import type {
   MapBookmark,
 } from "./dataStore";
 import type { Lang } from "./i18n";
-import { MapCaptureError, type ReportPoint } from "./mapReport";
+import { MapCaptureError, formatEventDateLabel, type ReportPoint } from "./mapReport";
 
 /**
  * Captures for the map report. All rendering is local: Leaflet tiles are
@@ -278,6 +278,7 @@ export function drawLeafletOverlays(
         lat: b.lat,
         lng: b.lng,
         note: b.note || undefined,
+        dateLabel: b.eventDate ? formatEventDateLabel(b.eventDate, lang) : undefined,
         kind: "marker",
         color,
       });
