@@ -158,7 +158,7 @@ jobs:
           minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
           if h["minzoom"] != minz or h["maxzoom"] != maxz:
               sys.exit(f"zoom mismatch: header z{h['minzoom']}-{h['maxzoom']} != requested z{minz}-{maxz}")
-          if "MVT" not in str(h["tile_type"]):
+          if "mvt" not in str(h["tile_type"]).lower():
               sys.exit(f"expected vector (MVT) tiles, got tile_type={h['tile_type']!r}")
           # Header bounds are tile-aligned and must cover the requested bbox.
           west, south = float(os.environ["WEST"]), float(os.environ["SOUTH"])
