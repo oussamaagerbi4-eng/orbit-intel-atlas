@@ -512,23 +512,41 @@ describe("Geo2D visibility and folders", () => {
     );
   });
 
-  it("timeline filter shows only bookmarks in the selected month (undated hidden)", async () => {
+  it("timeline filter shows only bookmarks in the selected month (undated hidden only when showUndated is off)", async () => {
     const bm = (id: string, eventDate?: string) => ({
       id, name: id, lat: 36.8, lng: 10.18, zoom: 12, note: "", createdAt: 1, updatedAt: 1,
       ...(eventDate ? { eventDate } : {}),
     });
+    const bookmarks = [bm("bm_dec", "2026-12-20"), bm("bm_nov", "2026-11-05"), bm("bm_none")];
+
+    // showUndated explicitly OFF: only the December marker renders.
     await renderReady(
       makeData({
-        bookmarks: [bm("bm_dec", "2026-12-20"), bm("bm_nov", "2026-11-05"), bm("bm_none")],
+        bookmarks,
+        geoSettings: {
+          ...DEFAULT_GEO_SETTINGS,
+          timeline: { enabled: true, year: 2026, month: 12, showUndated: false },
+        },
+      }),
+    );
+    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
+
+    // Default (showUndated on): December + undated render, November stays hidden.
+    act(() => {
+      lastUnmount?.();
+    });
+    mocks.state.markers.length = 0;
+    mocks.state.maps.length = 0;
+    await renderReady(
+      makeData({
+        bookmarks,
         geoSettings: {
           ...DEFAULT_GEO_SETTINGS,
           timeline: { enabled: true, year: 2026, month: 12 },
         },
       }),
     );
-    await waitFor(() => expect(liveMarkers()).toHaveLength(1));
-    const html = (liveMarkers()[0]!.options as { icon: { options: { html: string } } }).icon.options.html;
-    expect(html).toBeTruthy();
+    await waitFor(() => expect(liveMarkers()).toHaveLength(2));
   });
 
   it("heatmap overlay canvas appears only when enabled (and respects the timeline)", async () => {

@@ -1632,7 +1632,8 @@ describe("Geo3D timeline filtering", () => {
         .filter(Boolean);
       expect(titles).toContain("DecMarker");
       expect(titles).not.toContain("NovMarker");
-      expect(titles).not.toContain("UndatedMarker");
+      // Undated markers stay visible by default (showUndated on).
+      expect(titles).toContain("UndatedMarker");
     });
     createObjectURL.mockRestore();
   });
@@ -1688,7 +1689,8 @@ describe("Geo3D heatmap layer", () => {
       ).toBe(true),
     );
     const heatData = map2.sources["heatpts"] as { features: unknown[] } | undefined;
-    expect(heatData?.features).toHaveLength(1);
+    // December + undated (showUndated defaults ON); November is filtered out.
+    expect(heatData?.features).toHaveLength(2);
   });
 });
 

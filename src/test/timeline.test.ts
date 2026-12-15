@@ -25,7 +25,11 @@ describe("bookmarkInTimeline", () => {
     expect(bookmarkInTimeline(dated, tl)).toBe(true);
     expect(bookmarkInTimeline({ eventDate: "2026-11-30" }, tl)).toBe(false);
     expect(bookmarkInTimeline({ eventDate: "2025-12-20" }, tl)).toBe(false);
-    expect(bookmarkInTimeline(undated, tl)).toBe(false);
+    // Undated markers stay visible by default (showUndated on unless explicit false).
+    expect(bookmarkInTimeline(undated, tl)).toBe(true);
+    expect(bookmarkInTimeline(undated, { ...tl, showUndated: true })).toBe(true);
+    expect(bookmarkInTimeline(undated, { ...tl, showUndated: false })).toBe(false);
+    expect(bookmarkInTimeline(dated, { ...tl, showUndated: false })).toBe(true);
   });
 
   it("filters by whole year when month is null", () => {
@@ -33,7 +37,8 @@ describe("bookmarkInTimeline", () => {
     expect(bookmarkInTimeline(dated, tl)).toBe(true);
     expect(bookmarkInTimeline({ eventDate: "2026-01-05" }, tl)).toBe(true);
     expect(bookmarkInTimeline({ eventDate: "2025-12-31" }, tl)).toBe(false);
-    expect(bookmarkInTimeline(undated, tl)).toBe(false);
+    expect(bookmarkInTimeline(undated, tl)).toBe(true);
+    expect(bookmarkInTimeline(undated, { ...tl, showUndated: false })).toBe(false);
   });
 });
 
@@ -47,7 +52,12 @@ describe("loadAppData timeline sanitization", () => {
       geoSettings: { timeline: { enabled: true, year: 2027, month: 3 } },
     });
     const data = await loadAppData();
-    expect(data.geoSettings.timeline).toEqual({ enabled: true, year: 2027, month: 3 });
+    expect(data.geoSettings.timeline).toEqual({
+      enabled: true,
+      year: 2027,
+      month: 3,
+      showUndated: true,
+    });
   });
 
   it("repairs invalid fields to disabled defaults", async () => {
@@ -56,6 +66,7 @@ describe("loadAppData timeline sanitization", () => {
     });
     const data = await loadAppData();
     expect(data.geoSettings.timeline?.enabled).toBe(false);
+    expect(data.geoSettings.timeline?.showUndated).toBe(true);
     expect(data.geoSettings.timeline?.month).toBeNull();
     expect(typeof data.geoSettings.timeline?.year).toBe("number");
   });

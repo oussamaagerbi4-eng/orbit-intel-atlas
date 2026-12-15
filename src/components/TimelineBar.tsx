@@ -10,15 +10,16 @@ function currentYear(): number {
 }
 
 function resolveTimeline(timeline: TimelineSettings | undefined): TimelineSettings {
-  return timeline ?? { enabled: false, year: currentYear(), month: null };
+  return timeline ?? { enabled: false, year: currentYear(), month: null, showUndated: true };
 }
 
 /**
  * Optional timeline filter for dated markers (January–December with year
  * selection), shown at the top of the Layer Manager in both Geo2D and
  * Geo3D. Off by default; enabling it only filters rendering (map, manager
- * rendering and map report) — stored data is never modified. The chosen
- * year/month are remembered in GeoSettings across sessions.
+ * rendering and map report) — stored data is never modified. Undated
+ * markers stay visible unless the separate "show undated" switch is off.
+ * The chosen year/month are remembered in GeoSettings across sessions.
  */
 export function TimelineBar() {
   const { data, mutate } = useApp();
@@ -114,6 +115,29 @@ export function TimelineBar() {
           {timeline.month === null && (
             <p className="text-[11px] text-surface-400 text-center">{t(lang, "timelineAllYear")}</p>
           )}
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs">{t(lang, "timelineShowUndated")}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={timeline.showUndated !== false}
+              aria-label={t(lang, "timelineShowUndated")}
+              onClick={() => update({ showUndated: timeline.showUndated === false })}
+              className={`relative w-11 h-6 rounded-full shrink-0 transition-colors ${
+                timeline.showUndated !== false
+                  ? "bg-accent-500"
+                  : "bg-surface-300 dark:bg-surface-700"
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 start-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${
+                  timeline.showUndated !== false
+                    ? "translate-x-5 rtl:-translate-x-5"
+                    : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
         </div>
       )}
     </div>

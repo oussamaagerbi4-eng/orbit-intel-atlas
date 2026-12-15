@@ -144,6 +144,14 @@ describe("LayerManager timeline", () => {
     await waitFor(() =>
       expect(ctx.data.geoSettings.timeline).toMatchObject({ enabled: true, month: null }),
     );
+
+    // "Show undated" switch: ON by default, persists explicit OFF.
+    const undatedSwitch = screen.getByRole("switch", { name: t("ar", "timelineShowUndated") });
+    expect(undatedSwitch).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(undatedSwitch);
+    await waitFor(() =>
+      expect(ctx.data.geoSettings.timeline).toMatchObject({ enabled: true, showUndated: false }),
+    );
   });
 });
 

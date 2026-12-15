@@ -197,6 +197,8 @@ export interface TimelineSettings {
   enabled: boolean;
   year: number;
   month: number | null;
+  /** Optional/additive: undated markers stay visible while filtering (default ON; only explicit false hides them). */
+  showUndated?: boolean | undefined;
 }
 
 export interface GeoSettings {
@@ -312,7 +314,7 @@ function sanitizeTimeline(v: unknown): TimelineSettings | undefined {
     typeof rawMonth === "number" && Number.isInteger(rawMonth) && rawMonth >= 1 && rawMonth <= 12
       ? rawMonth
       : null;
-  return { enabled: rec["enabled"] === true, year, month };
+  return { enabled: rec["enabled"] === true, year, month, showUndated: rec["showUndated"] !== false };
 }
 
 function validEventDate(v: unknown): boolean {

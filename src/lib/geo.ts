@@ -371,15 +371,18 @@ export function markerPhotoHtml(url: string, size: number, selected = false, col
  * Timeline membership for a dated bookmark. Disabled/absent timeline shows
  * everything; an enabled timeline only shows bookmarks whose eventDate falls
  * in the selected month (or whole year when month is null). Undated
- * bookmarks are hidden while a timeline is enabled. Pure prefix match on
- * the YYYY-MM-DD key — the stored date itself is never modified.
+ * bookmarks stay visible by default and hide only when the separate
+ * "show undated" switch is explicitly off. Pure prefix match on the
+ * YYYY-MM-DD key — the stored date itself is never modified.
  */
 export function bookmarkInTimeline(
   b: { eventDate?: string | undefined },
-  timeline: { enabled: boolean; year: number; month: number | null } | undefined,
+  timeline:
+    | { enabled: boolean; year: number; month: number | null; showUndated?: boolean | undefined }
+    | undefined,
 ): boolean {
   if (!timeline?.enabled) return true;
-  if (!b.eventDate) return false;
+  if (!b.eventDate) return timeline.showUndated !== false;
   const prefix = timeline.month
     ? `${timeline.year}-${String(timeline.month).padStart(2, '0')}`
     : `${timeline.year}`;
