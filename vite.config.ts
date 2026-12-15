@@ -67,9 +67,22 @@ export default defineConfig({
               },
             },
             {
-              urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith("/assets/"),
+              urlPattern: ({ url, sameOrigin }) =>
+                sameOrigin && url.pathname.startsWith("/assets/"),
               handler: "CacheFirst",
               options: { cacheName: "tiu-assets" },
+            },
+            {
+              // Bundled basemap glyphs/sprites (offline region labels):
+              // fetched once from the app origin, then served from cache.
+              urlPattern: ({ url, sameOrigin }) =>
+                sameOrigin &&
+                (url.pathname.startsWith("/fonts/glyphs/") || url.pathname.startsWith("/sprites/")),
+              handler: "CacheFirst",
+              options: {
+                cacheName: "tiu-basemap-assets",
+                expiration: { maxEntries: 300, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              },
             },
             {
               // Map tiles already viewed stay available without internet.

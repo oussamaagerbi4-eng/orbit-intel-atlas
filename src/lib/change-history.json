@@ -1,6 +1,883 @@
 {
-  "capturedAt": "2026-12-13T00:14:14.881993+00:00",
+  "capturedAt": "2026-12-15T22:27:47.361236+00:00",
   "entries": [
+    {
+      "id": "032de59e2aa92348ffb450f72f5df8206b98d35f",
+      "shortId": "032de59",
+      "date": "2026-12-15T09:23:02+01:00",
+      "subject": "feat(geo): show undated markers in timeline by default",
+      "merge": false,
+      "files": [
+        "src/components/TimelineBar.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/geo.ts",
+        "src/lib/i18n.ts",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/layer-manager.test.tsx",
+        "src/test/timeline.test.ts"
+      ]
+    },
+    {
+      "id": "be5de648f46b3d10a344c6aad59c431260c9808b",
+      "shortId": "be5de64",
+      "date": "2026-12-15T00:49:19+01:00",
+      "subject": "feat(geo): add optional heatmap overlay to Geo2D and Geo3D",
+      "merge": false,
+      "files": [
+        "src/lib/dataStore.ts",
+        "src/lib/heat.ts",
+        "src/lib/i18n.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/heat.test.ts"
+      ]
+    },
+    {
+      "id": "542be04a1487acc7c47d5599783814f3adbf8219",
+      "shortId": "542be04",
+      "date": "2026-12-15T00:24:30+01:00",
+      "subject": "feat(geo): add optional timeline filter for dated markers",
+      "merge": false,
+      "files": [
+        "src/components/LayerManager.tsx",
+        "src/components/TimelineBar.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/geo.ts",
+        "src/lib/i18n.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/layer-manager.test.tsx",
+        "src/test/timeline.test.ts"
+      ]
+    },
+    {
+      "id": "9dfc9d547d26513e331a204e729eb1276c31e5a9",
+      "shortId": "9dfc9d5",
+      "date": "2026-12-14T23:52:00+01:00",
+      "subject": "feat(geo): point detail card with photos, attachments and event date",
+      "merge": false,
+      "files": [
+        "src/components/PointDetailSheet.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/i18n.ts",
+        "src/lib/mapReport.ts",
+        "src/lib/mapReportCapture.ts",
+        "src/lib/markerPhotos.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/marker-photos.test.ts",
+        "src/test/point-detail-sheet.test.tsx"
+      ]
+    },
+    {
+      "id": "d147466aaf5ddb7862417f4dc6374983c90d00cf",
+      "shortId": "d147466",
+      "date": "2026-12-14T21:05:19+01:00",
+      "subject": "Merge branch 'feat/electron-windows' into main: portable Windows EXE with app:// protocol",
+      "merge": true,
+      "files": [
+        ".github/workflows/windows.yml",
+        "bun.lock",
+        "electron/icon.ico",
+        "electron/main.cjs",
+        "electron/preload.cjs",
+        "package-lock.json",
+        "package.json",
+        "scripts/generate-android-icons.py",
+        "src/lib/nativeSave.ts",
+        "src/test/capacitor-native.test.ts"
+      ]
+    },
+    {
+      "id": "bbba1c03435a7d372101ce567cc2d4d0cac0640e",
+      "shortId": "bbba1c0",
+      "date": "2026-12-14T21:05:11+01:00",
+      "subject": "Merge branch 'fix/marker-photo-ownership' into main: marker photo ownership fix",
+      "merge": true,
+      "files": [
+        "src/lib/fileService.ts",
+        "src/lib/markerPhotos.ts",
+        "src/test/marker-photo-picker.test.tsx",
+        "src/test/marker-photos.test.ts"
+      ]
+    },
+    {
+      "id": "5d7ac4be7082daedc5e28d74d7a32952e3467239",
+      "shortId": "5d7ac4b",
+      "date": "2026-12-14T21:05:11+01:00",
+      "subject": "fix(geo): marker photos never share or delete user files",
+      "merge": false,
+      "files": [
+        "src/lib/fileService.ts",
+        "src/lib/markerPhotos.ts",
+        "src/test/marker-photo-picker.test.tsx",
+        "src/test/marker-photos.test.ts"
+      ]
+    },
+    {
+      "id": "8ca5d49d08760500fab0345bc99c0d00a4374fc4",
+      "shortId": "8ca5d49",
+      "date": "2026-12-14T18:45:14+01:00",
+      "subject": "feat(geo): add offline marker photos and backup support",
+      "merge": false,
+      "files": [
+        "src/components/LayerManager.tsx",
+        "src/components/MarkerPhotoPicker.tsx",
+        "src/components/useMarkerPhotoUrl.ts",
+        "src/lib/dataStore.ts",
+        "src/lib/geo.ts",
+        "src/lib/i18n.ts",
+        "src/lib/mapReportCapture.ts",
+        "src/lib/markerPhotos.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/marker-photo-picker.test.tsx",
+        "src/test/marker-photos.test.ts"
+      ]
+    },
+    {
+      "id": "891a57f0ae5188bf4ff6a3a4bb5c0e8e9184b97c",
+      "shortId": "891a57f",
+      "date": "2026-12-14T18:17:22+01:00",
+      "subject": "feat(geo): add marker customization and size controls",
+      "merge": false,
+      "files": [
+        "src/components/ColorRow.tsx",
+        "src/components/MarkerSizeControl.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/geo.ts",
+        "src/lib/i18n.ts",
+        "src/lib/kml.ts",
+        "src/lib/mapReportCapture.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/marker-style.test.ts"
+      ]
+    },
+    {
+      "id": "c22f1fb66d50cbd4f092504e8d8ec7279ded5014",
+      "shortId": "c22f1fb",
+      "date": "2026-12-14T17:55:00+01:00",
+      "subject": "feat(geo): add shared hierarchical layer manager",
+      "merge": false,
+      "files": [
+        "src/components/LayerManager.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/geo3d.ts",
+        "src/lib/geoFolders.ts",
+        "src/lib/i18n.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo-folders.test.ts",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/layer-manager.test.tsx"
+      ]
+    },
+    {
+      "id": "b0e81ec8306b85197ba30c6e91f80c924c13c699",
+      "shortId": "b0e81ec",
+      "date": "2026-12-14T11:34:34+01:00",
+      "subject": "ci(windows): remove temporary validation push trigger",
+      "merge": false,
+      "files": [
+        ".github/workflows/windows.yml"
+      ]
+    },
+    {
+      "id": "94fe404be4ffd0b2609b3e725f7b9ecf51d28870",
+      "shortId": "94fe404",
+      "date": "2026-12-14T11:26:35+01:00",
+      "subject": "fix(windows): serve bundle over app://tiu protocol with SPA fallback",
+      "merge": false,
+      "files": [
+        ".github/workflows/windows.yml",
+        "electron/main.cjs"
+      ]
+    },
+    {
+      "id": "04839059c38eda39dbbe1004b35e4721eb191eb1",
+      "shortId": "0483905",
+      "date": "2026-12-14T10:37:21+01:00",
+      "subject": "ci(windows): remove temporary validation push trigger",
+      "merge": false,
+      "files": [
+        ".github/workflows/windows.yml"
+      ]
+    },
+    {
+      "id": "2a92e70e96df6a11f692cc1adb6d5b452de27b7c",
+      "shortId": "2a92e70",
+      "date": "2026-12-14T10:06:13+01:00",
+      "subject": "build: add package version required by electron-builder",
+      "merge": false,
+      "files": [
+        "package.json"
+      ]
+    },
+    {
+      "id": "acd3dc1bc57e93202c769fe9363e1f053d204953",
+      "shortId": "acd3dc1",
+      "date": "2026-12-14T10:04:04+01:00",
+      "subject": "build: use cross-env for CAPACITOR_BUILD flag (Windows-compatible)",
+      "merge": false,
+      "files": [
+        "bun.lock",
+        "package-lock.json",
+        "package.json"
+      ]
+    },
+    {
+      "id": "4f7982327b2c0bb8a579427aa16b14eb902cf2ba",
+      "shortId": "4f79823",
+      "date": "2026-12-14T10:01:44+01:00",
+      "subject": "ci(windows): temporary push trigger to validate branch build",
+      "merge": false,
+      "files": [
+        ".github/workflows/windows.yml"
+      ]
+    },
+    {
+      "id": "54280a389b4cfe4da26414a9b21c2eaaa1d8f5cb",
+      "shortId": "54280a3",
+      "date": "2026-12-14T10:01:25+01:00",
+      "subject": "feat(windows): portable Electron x64 EXE with offline bundled build",
+      "merge": false,
+      "files": [
+        ".github/workflows/windows.yml",
+        "bun.lock",
+        "electron/icon.ico",
+        "electron/main.cjs",
+        "electron/preload.cjs",
+        "package-lock.json",
+        "package.json",
+        "scripts/generate-android-icons.py",
+        "src/lib/nativeSave.ts",
+        "src/test/capacitor-native.test.ts"
+      ]
+    },
+    {
+      "id": "0cf6fa2ecccf460d1b0d4068ebbae8cbb7251eef",
+      "shortId": "0cf6fa2",
+      "date": "2026-12-14T00:19:47+01:00",
+      "subject": "Merge branch 'feat/bundled-fonts-icons' into main: generated icons and bundled fonts",
+      "merge": true,
+      "files": [
+        "android/app/src/main/res/drawable-land-hdpi/splash.png",
+        "android/app/src/main/res/drawable-land-mdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xhdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xxhdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xxxhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-hdpi/splash.png",
+        "android/app/src/main/res/drawable-port-mdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xxhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xxxhdpi/splash.png",
+        "android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml",
+        "android/app/src/main/res/drawable/ic_launcher_background.xml",
+        "android/app/src/main/res/drawable/splash.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/values/ic_launcher_background.xml",
+        "bun.lock",
+        "package-lock.json",
+        "package.json",
+        "scripts/generate-android-icons.py",
+        "src/components/MapReportPanel.tsx",
+        "src/lib/mapReport.ts",
+        "src/routes/__root.tsx",
+        "src/styles.css",
+        "vite.config.ts"
+      ]
+    },
+    {
+      "id": "a4c5777ab791368121eac31e4e2f0d9be058bb63",
+      "shortId": "a4c5777",
+      "date": "2026-12-14T00:19:35+01:00",
+      "subject": "feat: generated launcher icons/splash and bundled Cairo+Inter fonts",
+      "merge": false,
+      "files": [
+        "android/app/src/main/res/drawable-land-hdpi/splash.png",
+        "android/app/src/main/res/drawable-land-mdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xhdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xxhdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xxxhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-hdpi/splash.png",
+        "android/app/src/main/res/drawable-port-mdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xxhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xxxhdpi/splash.png",
+        "android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml",
+        "android/app/src/main/res/drawable/ic_launcher_background.xml",
+        "android/app/src/main/res/drawable/splash.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/values/ic_launcher_background.xml",
+        "bun.lock",
+        "package-lock.json",
+        "package.json",
+        "scripts/generate-android-icons.py",
+        "src/components/MapReportPanel.tsx",
+        "src/lib/mapReport.ts",
+        "src/routes/__root.tsx",
+        "src/styles.css",
+        "vite.config.ts"
+      ]
+    },
+    {
+      "id": "a78f61e06166092bd40232fc455414e452ba7669",
+      "shortId": "a78f61e",
+      "date": "2026-12-13T14:45:54+01:00",
+      "subject": "Merge branch 'feat/capacitor-android' into main: Capacitor Android APK, backup exclusion, auto versionCode",
+      "merge": true,
+      "files": [
+        ".github/workflows/android.yml",
+        "android/.gitignore",
+        "android/app/.gitignore",
+        "android/app/build.gradle",
+        "android/app/capacitor.build.gradle",
+        "android/app/proguard-rules.pro",
+        "android/app/src/androidTest/java/com/getcapacitor/myapp/ExampleInstrumentedTest.java",
+        "android/app/src/main/AndroidManifest.xml",
+        "android/app/src/main/java/com/tiu/intel/MainActivity.java",
+        "android/app/src/main/res/drawable-land-hdpi/splash.png",
+        "android/app/src/main/res/drawable-land-mdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xhdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xxhdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xxxhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-hdpi/splash.png",
+        "android/app/src/main/res/drawable-port-mdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xxhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xxxhdpi/splash.png",
+        "android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml",
+        "android/app/src/main/res/drawable/ic_launcher_background.xml",
+        "android/app/src/main/res/drawable/splash.png",
+        "android/app/src/main/res/layout/activity_main.xml",
+        "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+        "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/values/ic_launcher_background.xml",
+        "android/app/src/main/res/values/strings.xml",
+        "android/app/src/main/res/values/styles.xml",
+        "android/app/src/main/res/xml/data_extraction_rules.xml",
+        "android/app/src/main/res/xml/file_paths.xml",
+        "android/app/src/test/java/com/getcapacitor/myapp/ExampleUnitTest.java",
+        "android/build.gradle",
+        "android/capacitor.settings.gradle",
+        "android/gradle.properties",
+        "android/gradle/wrapper/gradle-wrapper.jar",
+        "android/gradle/wrapper/gradle-wrapper.properties",
+        "android/gradlew",
+        "android/gradlew.bat",
+        "android/settings.gradle",
+        "android/variables.gradle",
+        "bun.lock",
+        "capacitor.config.ts",
+        "package-lock.json",
+        "package.json",
+        "src/components/MapReportPanel.tsx",
+        "src/lib/backup.ts",
+        "src/lib/capacitorBack.ts",
+        "src/lib/mapReport.ts",
+        "src/lib/nativeSave.ts",
+        "src/routes/__root.tsx",
+        "src/test/capacitor-native.test.ts",
+        "src/test/map-report-panel.test.tsx",
+        "vite.config.ts"
+      ]
+    },
+    {
+      "id": "3c52119eef9e171f98d408b6cb0dd80197860256",
+      "shortId": "3c52119",
+      "date": "2026-12-13T14:44:11+01:00",
+      "subject": "ci(android): auto-increment versionCode from GitHub run number",
+      "merge": false,
+      "files": [
+        ".github/workflows/android.yml",
+        "android/app/build.gradle"
+      ]
+    },
+    {
+      "id": "5dcac27f3418e66f62cf9120d3d5958799ef5d0c",
+      "shortId": "5dcac27",
+      "date": "2026-12-13T14:37:25+01:00",
+      "subject": "fix(android): exclude app data from cloud backup and device transfer",
+      "merge": false,
+      "files": [
+        "android/app/src/main/AndroidManifest.xml",
+        "android/app/src/main/res/xml/data_extraction_rules.xml"
+      ]
+    },
+    {
+      "id": "b67a8ecba706ad57cc3afb046449c2205f40a2b7",
+      "shortId": "b67a8ec",
+      "date": "2026-12-13T13:02:47+01:00",
+      "subject": "ci(android): use Java 21 (Capacitor 9 template targets source 21)",
+      "merge": false,
+      "files": [
+        ".github/workflows/android.yml"
+      ]
+    },
+    {
+      "id": "f97657baadf07dfc91ecdc6d7a5966c0c3c6d748",
+      "shortId": "f97657b",
+      "date": "2026-12-13T13:00:31+01:00",
+      "subject": "ci(android): use Node 24 (required by Capacitor CLI v9)",
+      "merge": false,
+      "files": [
+        ".github/workflows/android.yml"
+      ]
+    },
+    {
+      "id": "876bf7a27f63d48497f2d253c4f013b2f42afd5c",
+      "shortId": "876bf7a",
+      "date": "2026-12-13T12:58:53+01:00",
+      "subject": "ci(android): bump setup-android to v4 (v3 installs removed tools package)",
+      "merge": false,
+      "files": [
+        ".github/workflows/android.yml"
+      ]
+    },
+    {
+      "id": "97772e7494014758f6f3a088bc5ef95c3c27e075",
+      "shortId": "97772e7",
+      "date": "2026-12-13T12:57:48+01:00",
+      "subject": "ci(android): detect signing secrets via step output (secrets unavailable in if:)",
+      "merge": false,
+      "files": [
+        ".github/workflows/android.yml"
+      ]
+    },
+    {
+      "id": "5d4d12521c8817908859f01a7fc7e709fcc95dcb",
+      "shortId": "5d4d125",
+      "date": "2026-12-13T12:57:23+01:00",
+      "subject": "ci(android): GitHub Actions signed release APK workflow",
+      "merge": false,
+      "files": [
+        ".github/workflows/android.yml"
+      ]
+    },
+    {
+      "id": "1b1d293254de571a5d0e3fa879655ec9f2ce3918",
+      "shortId": "1b1d293",
+      "date": "2026-12-13T12:50:05+01:00",
+      "subject": "feat(android): Capacitor APK build with signed-release CI workflow",
+      "merge": false,
+      "files": [
+        "android/.gitignore",
+        "android/app/.gitignore",
+        "android/app/build.gradle",
+        "android/app/capacitor.build.gradle",
+        "android/app/proguard-rules.pro",
+        "android/app/src/androidTest/java/com/getcapacitor/myapp/ExampleInstrumentedTest.java",
+        "android/app/src/main/AndroidManifest.xml",
+        "android/app/src/main/java/com/tiu/intel/MainActivity.java",
+        "android/app/src/main/res/drawable-land-hdpi/splash.png",
+        "android/app/src/main/res/drawable-land-mdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xhdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xxhdpi/splash.png",
+        "android/app/src/main/res/drawable-land-xxxhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-hdpi/splash.png",
+        "android/app/src/main/res/drawable-port-mdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xxhdpi/splash.png",
+        "android/app/src/main/res/drawable-port-xxxhdpi/splash.png",
+        "android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml",
+        "android/app/src/main/res/drawable/ic_launcher_background.xml",
+        "android/app/src/main/res/drawable/splash.png",
+        "android/app/src/main/res/layout/activity_main.xml",
+        "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+        "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png",
+        "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png",
+        "android/app/src/main/res/values/ic_launcher_background.xml",
+        "android/app/src/main/res/values/strings.xml",
+        "android/app/src/main/res/values/styles.xml",
+        "android/app/src/main/res/xml/file_paths.xml",
+        "android/app/src/test/java/com/getcapacitor/myapp/ExampleUnitTest.java",
+        "android/build.gradle",
+        "android/capacitor.settings.gradle",
+        "android/gradle.properties",
+        "android/gradle/wrapper/gradle-wrapper.jar",
+        "android/gradle/wrapper/gradle-wrapper.properties",
+        "android/gradlew",
+        "android/gradlew.bat",
+        "android/settings.gradle",
+        "android/variables.gradle",
+        "bun.lock",
+        "capacitor.config.ts",
+        "package-lock.json",
+        "package.json",
+        "src/components/MapReportPanel.tsx",
+        "src/lib/backup.ts",
+        "src/lib/capacitorBack.ts",
+        "src/lib/mapReport.ts",
+        "src/lib/nativeSave.ts",
+        "src/routes/__root.tsx",
+        "src/test/capacitor-native.test.ts",
+        "src/test/map-report-panel.test.tsx",
+        "vite.config.ts"
+      ]
+    },
+    {
+      "id": "c56b568aca445aca7a602a1143c2079b81f76477",
+      "shortId": "c56b568",
+      "date": "2026-12-13T12:28:16+01:00",
+      "subject": "Merge branch 'feat/map-report' into main: map report export for 2D and 3D",
+      "merge": true,
+      "files": [
+        "bun.lock",
+        "package-lock.json",
+        "package.json",
+        "src/components/MapReportPanel.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/i18n.ts",
+        "src/lib/mapReport.ts",
+        "src/lib/mapReportCapture.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/map-report-panel.test.tsx",
+        "src/test/map-report.test.ts"
+      ]
+    },
+    {
+      "id": "547827e70d67d2b679c4f1852437ab0a8f106a9e",
+      "shortId": "547827e",
+      "date": "2026-12-13T12:24:36+01:00",
+      "subject": "feat(geo): map report export (PNG/PDF) for 2D and 3D screens",
+      "merge": false,
+      "files": [
+        "bun.lock",
+        "package-lock.json",
+        "package.json",
+        "src/components/MapReportPanel.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/i18n.ts",
+        "src/lib/mapReport.ts",
+        "src/lib/mapReportCapture.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/map-report-panel.test.tsx",
+        "src/test/map-report.test.ts"
+      ]
+    },
+    {
+      "id": "ecaf4b46ca4be80c875425a325ac5b396d4c5631",
+      "shortId": "ecaf4b4",
+      "date": "2026-12-13T11:50:25+01:00",
+      "subject": "Merge branch 'fix/touch-hover-buttons' into main: touch-visible task delete and favorite star",
+      "merge": true,
+      "files": [
+        "src/components/FileBrowser.tsx",
+        "src/screens/ProjectsScreen.tsx",
+        "src/test/folder-deletion.test.tsx"
+      ]
+    },
+    {
+      "id": "023e314958f82044624f6b6d39ac62f7db556e46",
+      "shortId": "023e314",
+      "date": "2026-12-13T11:50:16+01:00",
+      "subject": "fix: keep project task delete and favorite star visible on touch",
+      "merge": false,
+      "files": [
+        "src/components/FileBrowser.tsx",
+        "src/screens/ProjectsScreen.tsx",
+        "src/test/folder-deletion.test.tsx"
+      ]
+    },
+    {
+      "id": "cc14841704855488cb2e6f7a0ad11613dd61bf1f",
+      "shortId": "cc14841",
+      "date": "2026-12-13T11:44:35+01:00",
+      "subject": "Merge branch 'fix/lock-and-touch-delete' into main: package-lock sync and touch-visible folder delete",
+      "merge": true,
+      "files": [
+        "package-lock.json",
+        "src/components/FileBrowser.tsx",
+        "src/test/folder-deletion.test.tsx"
+      ]
+    },
+    {
+      "id": "4470c7c73bad610e9e7334494fa35aed94c06763",
+      "shortId": "4470c7c",
+      "date": "2026-12-13T11:44:27+01:00",
+      "subject": "fix: sync package-lock and keep folder delete visible on touch",
+      "merge": false,
+      "files": [
+        "package-lock.json",
+        "src/components/FileBrowser.tsx",
+        "src/test/folder-deletion.test.tsx"
+      ]
+    },
+    {
+      "id": "f6f4adea8c250aa5b530ce64c6c7b547045ea5aa",
+      "shortId": "f6f4ade",
+      "date": "2026-12-13T11:30:32+01:00",
+      "subject": "Merge branch 'fix/sheet-portal' into main: portal Sheet/Modal to body",
+      "merge": true,
+      "files": [
+        "src/components/Modal.tsx",
+        "src/components/Sheet.tsx",
+        "src/test/custom-popups.test.tsx"
+      ]
+    },
+    {
+      "id": "1cbd2f387aab34da670ab26a3bcc10a8d0b80fc9",
+      "shortId": "1cbd2f3",
+      "date": "2026-12-13T11:30:24+01:00",
+      "subject": "fix(popups): portal Sheet and Modal to document.body",
+      "merge": false,
+      "files": [
+        "src/components/Modal.tsx",
+        "src/components/Sheet.tsx",
+        "src/test/custom-popups.test.tsx"
+      ]
+    },
+    {
+      "id": "16861a56f2e276c933becddca276eb35c0e4a86a",
+      "shortId": "16861a5",
+      "date": "2026-12-13T11:20:45+01:00",
+      "subject": "Merge branch 'feat/custom-popups' into main: custom popups, back-close fix, full dates/titles",
+      "merge": true,
+      "files": [
+        "src/components/CustomSelect.tsx",
+        "src/components/DatePickerSheet.tsx",
+        "src/components/FileBrowser.tsx",
+        "src/components/MeasurementUnitSettings.tsx",
+        "src/components/Modal.tsx",
+        "src/components/Sheet.tsx",
+        "src/components/Shell.tsx",
+        "src/components/usePopupBackClose.ts",
+        "src/context/AppContext.tsx",
+        "src/lib/i18n.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/screens/ProjectsScreen.tsx",
+        "src/screens/SettingsScreen.tsx",
+        "src/screens/WeatherScreen.tsx",
+        "src/styles.css",
+        "src/test/custom-popups.test.tsx",
+        "src/test/folder-deletion.test.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/measurement-units.test.tsx",
+        "src/test/shell-navigation.test.tsx",
+        "src/test/weather-screen.test.tsx"
+      ]
+    },
+    {
+      "id": "958bb71aa554b1172a55a921e396f27f501a1771",
+      "shortId": "958bb71",
+      "date": "2026-12-13T10:59:52+01:00",
+      "subject": "fix(popups): nest-aware back close, full dates/titles, latin digit",
+      "merge": false,
+      "files": [
+        "src/components/Shell.tsx",
+        "src/components/usePopupBackClose.ts",
+        "src/lib/i18n.ts",
+        "src/screens/WeatherScreen.tsx",
+        "src/test/custom-popups.test.tsx",
+        "src/test/shell-navigation.test.tsx",
+        "src/test/weather-screen.test.tsx"
+      ]
+    },
+    {
+      "id": "524917153fff350749abd5160e0a388f384550a7",
+      "shortId": "5249171",
+      "date": "2026-12-13T10:34:57+01:00",
+      "subject": "feat: replace native popups with custom sheets and dropdowns",
+      "merge": false,
+      "files": [
+        "src/components/CustomSelect.tsx",
+        "src/components/DatePickerSheet.tsx",
+        "src/components/FileBrowser.tsx",
+        "src/components/MeasurementUnitSettings.tsx",
+        "src/components/Modal.tsx",
+        "src/components/Sheet.tsx",
+        "src/components/Shell.tsx",
+        "src/components/usePopupBackClose.ts",
+        "src/context/AppContext.tsx",
+        "src/lib/i18n.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/screens/ProjectsScreen.tsx",
+        "src/screens/SettingsScreen.tsx",
+        "src/screens/WeatherScreen.tsx",
+        "src/styles.css",
+        "src/test/custom-popups.test.tsx",
+        "src/test/folder-deletion.test.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/measurement-units.test.tsx",
+        "src/test/weather-screen.test.tsx"
+      ]
+    },
+    {
+      "id": "ab623068a876ea28c6039a358ddb1b73ee6b5d3a",
+      "shortId": "ab62306",
+      "date": "2026-12-13T09:52:34+01:00",
+      "subject": "Merge branch 'feat/weather-governorates' into main: weather date picker and 16-day strip",
+      "merge": true,
+      "files": [
+        "src/lib/i18n.ts",
+        "src/lib/weather.ts",
+        "src/screens/WeatherScreen.tsx",
+        "src/test/weather-screen.test.tsx",
+        "src/test/weather.test.ts"
+      ]
+    },
+    {
+      "id": "4f6a1f3fceacf3dd65464074fa5199196535e645",
+      "shortId": "4f6a1f3",
+      "date": "2026-12-13T09:52:23+01:00",
+      "subject": "feat(weather): date picker with 16-day horizon and synced day strip",
+      "merge": false,
+      "files": [
+        "src/lib/i18n.ts",
+        "src/lib/weather.ts",
+        "src/screens/WeatherScreen.tsx",
+        "src/test/weather-screen.test.tsx",
+        "src/test/weather.test.ts"
+      ]
+    },
+    {
+      "id": "bf80d3cbe5b33f33892887613ed1272e36f9725a",
+      "shortId": "bf80d3c",
+      "date": "2026-12-13T09:25:01+01:00",
+      "subject": "Merge branch 'feat/weather-governorates' into main: weather precipitation and Tunis date alignment",
+      "merge": true,
+      "files": [
+        "src/lib/i18n.ts",
+        "src/lib/weather.ts",
+        "src/screens/WeatherScreen.tsx",
+        "src/test/weather-screen.test.tsx",
+        "src/test/weather.test.ts"
+      ]
+    },
+    {
+      "id": "638a1a407fe575fbfc3f535505d54715a426c436",
+      "shortId": "638a1a4",
+      "date": "2026-12-13T09:24:13+01:00",
+      "subject": "fix(weather): use precipitation_sum and align to real Tunis date",
+      "merge": false,
+      "files": [
+        "src/lib/i18n.ts",
+        "src/lib/weather.ts",
+        "src/screens/WeatherScreen.tsx",
+        "src/test/weather-screen.test.tsx",
+        "src/test/weather.test.ts"
+      ]
+    },
+    {
+      "id": "a7c2a1785ae91e7bbc52469675479950202129cf",
+      "shortId": "a7c2a17",
+      "date": "2026-12-13T01:14:29+01:00",
+      "subject": "Merge branch 'feat/weather-governorates' into main: Weather by Governorate",
+      "merge": true,
+      "files": [
+        "bun.lock",
+        "package.json",
+        "src/components/Shell.tsx",
+        "src/lib/change-history.json",
+        "src/lib/dataStore.ts",
+        "src/lib/i18n.ts",
+        "src/lib/pages.ts",
+        "src/lib/weather.ts",
+        "src/routeTree.gen.ts",
+        "src/routes/weather.tsx",
+        "src/screens/WeatherScreen.tsx",
+        "src/styles.css",
+        "src/test/weather-screen.test.tsx",
+        "src/test/weather.test.ts"
+      ]
+    },
+    {
+      "id": "0611d522b163fbeeaf9a732d008d1487322c589d",
+      "shortId": "0611d52",
+      "date": "2026-12-13T01:14:18+01:00",
+      "subject": "feat: add Weather by Governorate screen",
+      "merge": false,
+      "files": [
+        "bun.lock",
+        "package.json",
+        "src/components/Shell.tsx",
+        "src/lib/change-history.json",
+        "src/lib/dataStore.ts",
+        "src/lib/i18n.ts",
+        "src/lib/pages.ts",
+        "src/lib/weather.ts",
+        "src/routeTree.gen.ts",
+        "src/routes/weather.tsx",
+        "src/screens/WeatherScreen.tsx",
+        "src/styles.css",
+        "src/test/weather-screen.test.tsx",
+        "src/test/weather.test.ts"
+      ]
+    },
     {
       "id": "6c594dfc9185e4e0bcfe2714367fd37843c725f4",
       "shortId": "6c594df",

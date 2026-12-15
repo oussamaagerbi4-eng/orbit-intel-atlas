@@ -93,7 +93,20 @@ import {
 } from "@/lib/mapReport";
 import { captureMapLibreCanvas, type OverlayToggles } from "@/lib/mapReportCapture";
 import { loadAdminBoundaries } from "@/lib/adminBoundaries";
-import { parseGeoJson, validateTileArchive } from "@/lib/geoImport";
+import { parseGeoJson } from "@/lib/geoImport";
+import {
+  getRegionBlob,
+  getRegionPMTiles,
+  listRegions,
+  sortRegionsForStacking,
+} from "@/lib/offlineRegions";
+import {
+  REGION_SOURCE_PREFIX,
+  applyRegionSymbolVisibility,
+  syncRegionsToMapLibre,
+  type RegionMapLibreEntry,
+} from "@/lib/offlineRegionsMaplibre";
+import { OfflineRegionsPanel } from "@/components/OfflineRegionsPanel";
 import {
   DEM_REGION_PACKS,
   OFFLINE_REGION_PACKS,
@@ -164,7 +177,11 @@ function buildStyle(): maplibregl.StyleSpecification {
       : [...TUNISIA_BORDER_POLYGON, TUNISIA_BORDER_POLYGON[0]!];
   return {
     version: 8,
-    glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
+    // Bundled basemap assets (scripts/fetch-basemap-fonts.py): glyphs and
+    // the light sprite ship with the app bundle so region labels render
+    // fully offline — no CDN fetch at any zoom or platform.
+    glyphs: `${import.meta.env.BASE_URL}fonts/glyphs/{fontstack}/{range}.pbf`,
+    sprite: `${import.meta.env.BASE_URL}sprites/v4/light`,
     projection: { type: "globe" },
     sky: { "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0] },
     sources: {
@@ -457,8 +474,11 @@ export function Geo3DPage() {
   const searchMarkerRef = useRef<maplibregl.Marker | null>(null);
   const kmlInputRef = useRef<HTMLInputElement>(null);
   const geoJsonInputRef = useRef<HTMLInputElement>(null);
-  const tileArchiveInputRef = useRef<HTMLInputElement>(null);
   const packAbortRef = useRef<AbortController | null>(null);
+  const regionEntriesRef = useRef<RegionMapLibreEntry[]>([]);
+  const regionLangRef = useRef<string | null>(null);
+  const baseLayerLiveRef = useRef(settings.baseLayer);
+  baseLayerLiveRef.current = settings.baseLayer;
   const profileBoxRef = useRef<HTMLDivElement>(null);
 
   // Readiness epoch: 0 = not ready; incremented once when readiness is first
@@ -803,6 +823,14 @@ export function Geo3DPage() {
       });
       map.on("moveend", () => {
         if (mapRef.current !== map) return;
+        // Region base labels step aside inside covering details (and back).
+        const visibleRegions = sortRegionsForStacking(
+          regionEntriesRef.current.map((e) => e.meta),
+        );
+        if (visibleRegions.length > 0 && baseLayerLiveRef.current === "standard") {
+          const cc = map!.getCenter();
+          applyRegionSymbolVisibility(map!, visibleRegions, { lat: cc.lat, lng: cc.lng }, map!.getZoom());
+        }
         const c = map!.getCenter();
         const r6 = (v: number) => Math.round(v * 1e6) / 1e6;
         scheduleCameraSave({
@@ -1069,6 +1097,67 @@ export function Geo3DPage() {
     await deleteOfflinePack(id);
     await refreshPacks();
   }
+
+  // --- Layered offline regions (vector PMTiles over the standard base) ----
+  async function loadRegionEntries(): Promise<RegionMapLibreEntry[]> {
+    const metas = await listRegions();
+    const entries: RegionMapLibreEntry[] = [];
+    for (const meta of metas) {
+      if (!meta.visible) continue;
+      const blob = await getRegionBlob(meta.id);
+      if (blob) entries.push({ meta, pmtiles: getRegionPMTiles(meta, blob) });
+    }
+    return entries;
+  }
+
+  function syncRegionsToCurrentMap() {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (regionLangRef.current !== null && regionLangRef.current !== lang) {
+      // Label language is baked into the generated style layers: rebuild.
+      for (const layer of map.getStyle?.()?.layers ?? []) {
+        const source = (layer as { source?: unknown }).source;
+        if (typeof source === "string" && source.startsWith(REGION_SOURCE_PREFIX)) {
+          try {
+            map.removeLayer(layer.id);
+          } catch {
+            /* layer already gone */
+          }
+        }
+      }
+      for (const entry of regionEntriesRef.current) {
+        try {
+          map.removeSource(`region:${entry.meta.id}`);
+        } catch {
+          /* source already gone */
+        }
+      }
+    }
+    regionLangRef.current = lang;
+    const entries = settings.baseLayer === "standard" ? regionEntriesRef.current : [];
+    syncRegionsToMapLibre(map, maplibregl, entries, { lang, beforeId: "tunisia-line" });
+    const visible = sortRegionsForStacking(entries.map((e) => e.meta));
+    const center = map.getCenter();
+    applyRegionSymbolVisibility(map, visible, { lat: center.lat, lng: center.lng }, map.getZoom());
+  }
+
+  async function refreshRegions() {
+    regionEntriesRef.current = await loadRegionEntries();
+    syncRegionsToCurrentMap();
+  }
+
+  useEffect(() => {
+    void (async () => {
+      regionEntriesRef.current = await loadRegionEntries();
+      syncRegionsToCurrentMap();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (mapReady) syncRegionsToCurrentMap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapReady, settings.baseLayer, lang]);
 
   function toggleTilt() {
     const map = mapRef.current;
@@ -1941,31 +2030,9 @@ export function Geo3DPage() {
     if (saved) showToast(`${t(lang, "g3GeoJsonImported")}: ${count}`);
   }
 
-  async function onTileArchiveFile(file: globalThis.File | undefined) {
-    if (!file) return;
-    // Assessment gate: MBTiles/PMTiles are not servable by the current
-    // MapLibre architecture, so validate honestly instead of pretending
-    // to import. A structurally valid archive gets a clear "not yet"
-    // message; malformed/oversized files get a clear rejection.
-    const header = await new Promise<ArrayBuffer>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const b64 = String(reader.result).split(",")[1] ?? "";
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        resolve(bytes.buffer);
-      };
-      reader.onerror = () => resolve(new ArrayBuffer(0));
-      reader.readAsDataURL(file.slice(0, 16));
-    });
-    const result = validateTileArchive(file, header);
-    if (!result.ok) {
-      showToast(t(lang, "g3TileArchiveInvalid"));
-      return;
-    }
-    showToast(t(lang, "g3TileArchiveUnsupported"));
-  }
+  // Tile-archive (.pmtiles) import now lives in the Regions panel above:
+  // valid vector archives become layered offline regions; invalid or
+  // raster files are rejected there with a clear message.
 
   // --- HUD ----------------------------------------------------------------
   const draftHud = useMemo(() => {
@@ -2779,6 +2846,7 @@ export function Geo3DPage() {
                       </div>
                     ))}
                   </div>
+                  <OfflineRegionsPanel lang={lang} onChanged={() => void refreshRegions()} />
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() =>
@@ -2824,24 +2892,7 @@ export function Geo3DPage() {
                       <Upload size={14} />
                       {t(lang, "g3GeoJsonImport")}
                     </button>
-                    <button
-                      onClick={() => tileArchiveInputRef.current?.click()}
-                      className={`${chipCls} justify-center col-span-2`}
-                    >
-                      <Upload size={14} />
-                      {t(lang, "g3TileArchiveImport")}
-                    </button>
                   </div>
-                  <input
-                    ref={tileArchiveInputRef}
-                    type="file"
-                    accept=".pmtiles,.mbtiles"
-                    className="hidden"
-                    onChange={(e) => {
-                      void onTileArchiveFile(e.target.files?.[0]);
-                      e.target.value = "";
-                    }}
-                  />
                   <input
                     ref={geoJsonInputRef}
                     type="file"

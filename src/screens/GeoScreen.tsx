@@ -105,6 +105,22 @@ import {
   type DownloadedPackMeta,
   type PackDownloadProgress,
 } from '@/lib/offlineTiles';
+import {
+  REGION_ATTRIBUTION,
+  getRegionBlob,
+  getRegionPMTiles,
+  listRegions,
+  regionSymbolsVisible,
+  sortRegionsForStacking,
+  type OfflineRegionMeta,
+} from '@/lib/offlineRegions';
+import {
+  createRegionLeafletLayer,
+  ensureRegionFonts,
+  setRegionLeafletSymbolsVisible,
+  type RegionLeafletLayerLike,
+} from '@/lib/offlineRegionsLeaflet';
+import { OfflineRegionsPanel } from '@/components/OfflineRegionsPanel';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 
@@ -237,6 +253,14 @@ export function GeoPage() {
   const [offlineOpen, setOfflineOpen] = useState(false);
   const kmlInputRef = useRef<HTMLInputElement>(null);
 
+  // Layered offline regions (vector PMTiles) stacked over the standard base.
+  const regionLayersRef = useRef<Array<L.Layer & { regionId?: string }>>([]);
+  const regionsRef = useRef<OfflineRegionMeta[]>([]);
+  const regionSymbolsRef = useRef<Map<string, boolean>>(new Map());
+  const regionSyncTokenRef = useRef(0);
+  const regionLangRef = useRef<string | null>(null);
+  const [regionsActive, setRegionsActive] = useState(false);
+
   const [tileState, setTileState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [online, setOnline] = useState(navigator.onLine);
 
@@ -294,6 +318,109 @@ export function GeoPage() {
     if (map) setBaseLayerInternal(layer, map);
   }, [layer, setBaseLayerInternal]);
 
+  const clearRegionLayers = useCallback(() => {
+    const map = mapRef.current;
+    for (const l of regionLayersRef.current) {
+      try {
+        map?.removeLayer(l);
+      } catch {
+        /* layer already gone */
+      }
+    }
+    regionLayersRef.current = [];
+    regionSymbolsRef.current = new Map();
+    setRegionsActive(false);
+  }, []);
+
+  /**
+   * Reconciles the Leaflet region layers with the imported regions and the
+   * current camera. Regions only render over the Standard base; layers are
+   * rebuilt when the region set changes, and only their label visibility
+   * toggles (in place) when the camera crosses into/out of a detail area.
+   */
+  const syncRegionLayers = useCallback(async () => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const visible = sortRegionsForStacking(regionsRef.current);
+    if (layer !== 'standard' || activeCustom || visible.length === 0) {
+      regionSyncTokenRef.current += 1;
+      clearRegionLayers();
+      return;
+    }
+    const center = map.getCenter();
+    const zoom = map.getZoom();
+    const flags = new Map(
+      visible.map((r) => [r.id, regionSymbolsVisible(r, visible, center, zoom)]),
+    );
+    const currentIds = regionLayersRef.current.map((l) => l.regionId);
+    const idsUnchanged =
+      currentIds.length === visible.length &&
+      currentIds.every((id, i) => id === visible[i]?.id);
+    // Label language is baked into the generated rules: a language switch
+    // takes the rebuild path even when the region set is unchanged.
+    if (idsUnchanged && regionLayersRef.current.length > 0 && regionLangRef.current === lang) {
+      for (const l of regionLayersRef.current) {
+        const want = flags.get(l.regionId ?? '');
+        if (want !== undefined && regionSymbolsRef.current.get(l.regionId ?? '') !== want) {
+          setRegionLeafletSymbolsVisible(l as unknown as RegionLeafletLayerLike, want);
+          regionSymbolsRef.current.set(l.regionId ?? '', want);
+        }
+      }
+      setRegionsActive(true);
+      return;
+    }
+    const token = ++regionSyncTokenRef.current;
+    regionLangRef.current = lang;
+    await ensureRegionFonts();
+    if (regionSyncTokenRef.current !== token || mapRef.current !== map) return;
+    clearRegionLayers();
+    const added: Array<L.Layer & { regionId?: string }> = [];
+    const shown = new Map<string, boolean>();
+    for (const [index, meta] of visible.entries()) {
+      if (regionSyncTokenRef.current !== token) break;
+      const blob = await getRegionBlob(meta.id);
+      if (!blob) continue;
+      const showSymbols = flags.get(meta.id) ?? true;
+      const regionLayer = createRegionLeafletLayer(meta, getRegionPMTiles(meta, blob), {
+        lang,
+        showSymbols,
+        isBottom: index === 0,
+      }) as L.Layer & { regionId?: string };
+      regionLayer.addTo(map);
+      added.push(regionLayer);
+      shown.set(meta.id, showSymbols);
+    }
+    if (regionSyncTokenRef.current !== token) {
+      for (const l of added) {
+        try {
+          map.removeLayer(l);
+        } catch {
+          /* already removed */
+        }
+      }
+      return;
+    }
+    regionLayersRef.current = added;
+    regionSymbolsRef.current = shown;
+    setRegionsActive(added.length > 0);
+  }, [mapReady, layer, activeCustom, lang, clearRegionLayers]);
+
+  const syncRegionLayersRef = useRef(syncRegionLayers);
+  syncRegionLayersRef.current = syncRegionLayers;
+
+  const reloadRegions = useCallback(async () => {
+    regionsRef.current = await listRegions();
+    await syncRegionLayersRef.current();
+  }, []);
+
+  useEffect(() => {
+    void reloadRegions();
+  }, [reloadRegions]);
+
+  useEffect(() => {
+    if (mapReady) void syncRegionLayers();
+  }, [mapReady, syncRegionLayers]);
+
   function setBaseLayer(mode: MapBaseLayer) {
     setLayer(mode);
     setActiveCustom(null);
@@ -344,6 +471,11 @@ export function GeoPage() {
       };
       setBaseLayerInternal(initialBaseRef.current, map);
 
+      // Region labels step aside/return as the camera crosses detail areas.
+      map.on('moveend zoomend', () => {
+        void syncRegionLayersRef.current();
+      });
+
       map.on('click', (e: L.LeafletMouseEvent) => {
         if (modalOpenRef.current) return;
         const p: LatLng = [e.latlng.lat, e.latlng.lng];
@@ -369,6 +501,15 @@ export function GeoPage() {
       disposed = true;
       bootRo.disconnect();
       sizeRo?.disconnect();
+      regionSyncTokenRef.current += 1;
+      for (const l of regionLayersRef.current) {
+        try {
+          map?.removeLayer(l);
+        } catch {
+          /* layer already gone */
+        }
+      }
+      regionLayersRef.current = [];
       map?.remove();
       map = null;
       mapRef.current = null;
@@ -853,7 +994,10 @@ export function GeoPage() {
       legend,
       metersPerPixel: mpp,
       bearingDeg: 0,
-      attribution: LAYER_ATTR[settings.baseLayer],
+      attribution:
+        layer === 'standard' && !activeCustom && regionsActive
+          ? REGION_ATTRIBUTION
+          : LAYER_ATTR[settings.baseLayer],
       scaleLabel: formatDistance(niceScaleBar(mpp).meters, lang, settings.distanceUnit),
     };
   }
@@ -1039,13 +1183,13 @@ export function GeoPage() {
                   </div>
                 </div>
               )}
-              {tileState === 'loading' && !activeCustom && tool === 'none' && (
+              {tileState === 'loading' && !activeCustom && !regionsActive && tool === 'none' && (
                 <div className="flex items-center gap-2 px-3 py-2 rounded-xl glass text-[11px] font-medium text-surface-500 dark:text-surface-400 max-w-full">
                   <Loader2 size={13} className="animate-spin text-accent-500" />
                   {t(lang, 'mapLoading')}
                 </div>
               )}
-              {tileState === 'error' && !activeCustom && (
+              {tileState === 'error' && !activeCustom && !regionsActive && (
                 <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 rounded-xl glass text-[11px] font-medium text-amber-600 dark:text-amber-400 pointer-events-auto max-w-full">
                   <AlertCircle size={14} className="shrink-0" />
                   <span className="flex-1 min-w-24">{online ? t(lang, 'mapTilesError') : t(lang, 'mapOfflineNotice')}</span>
@@ -1259,6 +1403,8 @@ export function GeoPage() {
               }}
             />
           </section>
+
+          <OfflineRegionsPanel lang={lang} onChanged={() => void reloadRegions()} />
 
           <LayerManager onSelect={selectLayerItem} onZoom={zoomLayerItem} />
 
