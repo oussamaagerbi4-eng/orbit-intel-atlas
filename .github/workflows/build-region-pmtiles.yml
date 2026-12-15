@@ -49,6 +49,8 @@ jobs:
   extract:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      PMTILES_BIN: ${{ github.workspace }}/.bin/pmtiles
     steps:
       - name: Validate inputs
         env:
@@ -112,8 +114,7 @@ jobs:
           GOBIN: ${{ github.workspace }}/.bin
         run: |
           go install github.com/protomaps/go-pmtiles@v1.31.2
-          echo "${{ github.workspace }}/.bin" >> "$GITHUB_PATH"
-          pmtiles --help | head -3
+          "$PMTILES_BIN" --help | head -3
 
       - name: Extract region from planet build
         env:
@@ -128,7 +129,7 @@ jobs:
         run: |
           set -euo pipefail
           OUT="region-${REGION_NAME}.pmtiles"
-          pmtiles extract \
+          "$PMTILES_BIN" extract \
             "https://build.protomaps.com/${PLANET_KEY}" "$OUT" \
             --bbox="${WEST},${SOUTH},${EAST},${NORTH}" \
             --minzoom="${MINZOOM}" --maxzoom="${MAXZOOM}" \
@@ -147,8 +148,8 @@ jobs:
         run: |
           set -euo pipefail
           OUT="region-${REGION_NAME}.pmtiles"
-          pmtiles verify "$OUT"
-          pmtiles show "$OUT" --header-json > header.json
+          "$PMTILES_BIN" verify "$OUT"
+          "$PMTILES_BIN" show "$OUT" --header-json > header.json
           python3 - <<'PY'
           import json, os, sys
           h = json.load(open("header.json"))
