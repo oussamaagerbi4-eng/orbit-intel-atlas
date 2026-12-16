@@ -99,6 +99,9 @@ describe("Shell navigation (Geo3D visibility)", () => {
     const link = await screen.findByRole("link", { name: new RegExp(t("ar", "geo3d")) });
     expect(link).toHaveAttribute("href", "/geo3d");
 
+    const filesLink = screen.getByRole("link", { name: new RegExp(t("ar", "fileCenter")) });
+    expect(filesLink).toHaveAttribute("href", "/files");
+
     const desktopAside = document.querySelector("aside");
     expect(desktopAside?.className).toContain("overflow-y-auto");
     expect(desktopAside?.className).toContain("lg:flex");

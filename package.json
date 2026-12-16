@@ -139,6 +139,7 @@
     "files": [
       "electron/main.cjs",
       "electron/preload.cjs",
+      "electron/externalOpen.cjs",
       ".output/public/**",
       "package.json"
     ],

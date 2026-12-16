@@ -2,6 +2,7 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } = requ
 const path = require("node:path");
 const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
+const { openExternalFile } = require("./externalOpen.cjs");
 
 // Keep the app name stable: userData (%APPDATA%/TIU) is derived from it, so
 // replacing the portable .exe with a newer build keeps all local data.
@@ -147,6 +148,20 @@ if (!gotLock) {
     if (canceled || !filePath) return false;
     await fs.promises.writeFile(filePath, Buffer.from(String(base64), "base64"));
     return true;
+  });
+
+  // Open a stored file externally: export a private temp copy and let the OS
+  // launch its default application. Only the app's own window may call this.
+  ipcMain.handle("tiu:open-external-file", async (event, filename, base64) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) {
+      return { status: "failed" };
+    }
+    return openExternalFile({
+      tempRoot: app.getPath("temp"),
+      filename,
+      base64,
+      openPath: (filePath) => shell.openPath(filePath),
+    });
   });
 
   app.whenReady().then(() => {

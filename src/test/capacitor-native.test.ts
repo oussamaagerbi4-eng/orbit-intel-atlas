@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { handleBackButton, initCapacitorBackButton } from "@/lib/capacitorBack";
-import { saveBlobNative } from "@/lib/nativeSave";
+import { downloadBlob, saveBlobNative } from "@/lib/nativeSave";
 
 const mocks = vi.hoisted(() => ({
   isNativePlatform: vi.fn(() => false),
@@ -71,6 +71,24 @@ describe("saveBlobNative", () => {
       title: "x.txt",
       url: "file:///cache/report.png",
     });
+  });
+});
+
+describe("download fallback", () => {
+  it("falls back to browser anchor download when native save fails", async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    mocks.writeFile.mockRejectedValueOnce(new Error("cache write failed"));
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:fallback");
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      await downloadBlob(new Blob(["hello"], { type: "text/plain" }), "report.txt");
+      expect(createObjectURL).toHaveBeenCalled();
+      expect(click).toHaveBeenCalled();
+      expect(mocks.share).not.toHaveBeenCalled();
+    } finally {
+      createObjectURL.mockRestore();
+      click.mockRestore();
+    }
   });
 });
 

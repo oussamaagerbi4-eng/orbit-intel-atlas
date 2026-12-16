@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   LayoutDashboard,
+  Files,
   FolderOpen,
   Presentation,
   FileText,
@@ -25,6 +26,7 @@ import { PAGE_PATHS, pageFromPath, type PageId } from '@/lib/pages';
 
 const NAV: Array<{ id: PageId; icon: React.ElementType; key: TranslationKey }> = [
   { id: 'dashboard', icon: LayoutDashboard, key: 'dashboard' },
+  { id: 'files', icon: Files, key: 'fileCenter' },
   { id: 'workspace', icon: FolderOpen, key: 'workspace' },
   { id: 'presentations', icon: Presentation, key: 'presentations' },
   { id: 'reports', icon: FileText, key: 'reports' },

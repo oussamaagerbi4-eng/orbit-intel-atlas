@@ -27,6 +27,10 @@ declare global {
     electronAPI?: {
       isElectron?: boolean;
       saveFile?: (filename: string, base64: string) => Promise<boolean>;
+      openExternalFile?: (
+        filename: string,
+        base64: string,
+      ) => Promise<{ status?: string } | undefined>;
     };
   }
 }
@@ -70,6 +74,11 @@ function anchorDownload(blob: Blob, filename: string): void {
 
 /** Downloads/saves a blob on web (anchor) and Android (Filesystem + Share). */
 export async function downloadBlob(blob: Blob, filename: string): Promise<void> {
-  if (await saveBlobNative(blob, filename)) return;
+  try {
+    if (await saveBlobNative(blob, filename)) return;
+  } catch {
+    // Native save unavailable/failed: fall back to the browser download so
+    // existing module downloads keep working instead of rejecting.
+  }
   anchorDownload(blob, filename);
 }

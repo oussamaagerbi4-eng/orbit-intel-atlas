@@ -90,10 +90,13 @@ export function FileBrowser({
   const subFolders = folders.filter((f) => f.parentId === folderId);
 
   const visible = useMemo(() => {
-    let list = files.filter((f) => f.moduleId === module && f.folderId === folderId);
+    // File Center imports (centerOnly) belong to File Center only; legacy
+    // module files (absent flag) keep appearing in their module as before.
+    const moduleFiles = files.filter((f) => f.moduleId === module && !f.centerOnly);
+    let list = moduleFiles.filter((f) => f.folderId === folderId);
     if (query.trim()) {
       const q = query.trim().toLowerCase();
-      list = files.filter((f) => f.moduleId === module && f.name.toLowerCase().includes(q));
+      list = moduleFiles.filter((f) => f.name.toLowerCase().includes(q));
     }
     if (favOnly) list = list.filter((f) => f.favorite);
     if (allowArchive && !showArchived) list = list.filter((f) => !f.archived);

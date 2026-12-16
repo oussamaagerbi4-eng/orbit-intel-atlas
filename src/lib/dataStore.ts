@@ -16,7 +16,7 @@ export interface Folder {
   id: string;
   name: string;
   parentId: string | null;
-  scope: 'workspace' | 'presentation' | 'report' | 'project';
+  scope: 'workspace' | 'presentation' | 'report' | 'project' | 'center';
   createdAt: number;
 }
 

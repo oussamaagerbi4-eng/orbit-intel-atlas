@@ -8,6 +8,7 @@ import {
   putFilesAndDataBulk,
   type FileBlobRecordInfo,
 } from './fileStore';
+import { downloadBlob as downloadBlobEverywhere } from './nativeSave';
 
 export type FileModule = 'workspace' | 'presentation' | 'report' | 'project';
 
@@ -19,6 +20,20 @@ export interface StoredFile {
   hash: string;
   moduleId: FileModule;
   folderId: string | null;
+  /**
+   * Optional/additive File Center folder (Folder.scope === 'center').
+   * Independent from module `folderId` so existing Workspace/Reports/
+   * Presentations/Projects folder organization is never altered.
+   * Absent = File Center root.
+   */
+  centerFolderId?: string | null;
+  /**
+   * True only for files imported from File Center. They still carry a
+   * moduleId for legacy compatibility but must not appear in module
+   * browsers (Workspace/Presentations/Reports/Projects). Absent = legacy
+   * module file (visible in its module as before).
+   */
+  centerOnly?: boolean;
   createdAt: number;
   updatedAt: number;
   favorite: boolean;
@@ -43,11 +58,23 @@ const MIME_BY_EXT: Record<string, string> = {
   xls: 'application/vnd.ms-excel',
   txt: 'text/plain',
   csv: 'text/csv',
+  md: 'text/markdown',
+  json: 'application/json',
+  xml: 'application/xml',
+  log: 'text/plain',
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   webp: 'image/webp',
   svg: 'image/svg+xml',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  zip: 'application/zip',
+  rar: 'application/vnd.rar',
+  '7z': 'application/x-7z-compressed',
+  rtf: 'application/rtf',
+  odt: 'application/vnd.oasis.opendocument.text',
 };
 
 export function extOf(name: string): string {
@@ -105,9 +132,13 @@ let importQueue: Promise<unknown> = Promise.resolve();
 export function importFile(
   file: globalThis.File,
   moduleId: FileModule,
-  folderId: string | null
+  folderId: string | null,
+  centerFolderId?: string | null,
+  centerOnly?: boolean
 ): Promise<ImportResult> {
-  const run = importQueue.then(() => importFileInternal(file, moduleId, folderId));
+  const run = importQueue.then(() =>
+    importFileInternal(file, moduleId, folderId, centerFolderId, centerOnly)
+  );
   importQueue = run.then(
     () => undefined,
     () => undefined
@@ -118,7 +149,9 @@ export function importFile(
 async function importFileInternal(
   file: globalThis.File,
   moduleId: FileModule,
-  folderId: string | null
+  folderId: string | null,
+  centerFolderId?: string | null,
+  centerOnly?: boolean
 ): Promise<ImportResult> {
   try {
     // Free-space preflight BEFORE hashing (which loads the whole file into
@@ -153,6 +186,8 @@ async function importFileInternal(
       hash,
       moduleId,
       folderId,
+      ...(centerFolderId !== undefined ? { centerFolderId } : {}),
+      ...(centerOnly ? { centerOnly: true } : {}),
       createdAt: Date.now(),
       updatedAt: Date.now(),
       favorite: false,
@@ -296,12 +331,81 @@ export async function downloadStoredFile(id: string): Promise<void> {
   if (!rec) return;
   const blob = await getFileBlob(id);
   if (!blob) return;
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = rec.name;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  // Shared platform-aware save: native share sheet on Android, save dialog
+  // on Electron, anchor download on web. Never touches the stored blob.
+  await downloadBlobEverywhere(blob, rec.name);
+}
+
+export type ReplaceFileError = 'missing' | 'empty' | 'extension' | 'protected' | 'changed' | 'failed';
+
+export interface ReplaceFileResult {
+  ok: boolean;
+  unchanged?: boolean;
+  error?: ReplaceFileError;
+  file?: StoredFile;
+}
+
+/**
+ * Validation for an edited copy selected by the user. The stored file's
+ * identity/name stay untouched, so the replacement must keep the same
+ * extension and contain actual bytes.
+ */
+export function editedFileError(
+  storedName: string,
+  editedName: string,
+  editedSize: number
+): 'empty' | 'extension' | null {
+  if (editedSize === 0) return 'empty';
+  const storedExt = extOf(storedName);
+  const editedExt = extOf(editedName);
+  if (storedExt && editedExt !== storedExt) return 'extension';
+  return null;
+}
+
+/**
+ * Explicit, user-confirmed replacement of a stored file's content from an
+ * edited external copy. Identity and organizational metadata (id, name,
+ * type, moduleId, folderId, centerFolderId, centerOnly, favorite, notes,
+ * createdAt, markerOwned, ...) are preserved; only size/hash/updatedAt and
+ * the blob change, committed together in one IndexedDB transaction so a
+ * failure leaves the previous content and record intact.
+ */
+export async function replaceStoredFileContent(
+  id: string,
+  edited: Blob,
+  editedName: string,
+  opts: { expectedHash?: string } = {}
+): Promise<ReplaceFileResult> {
+  try {
+    const files = await listStoredFiles();
+    const rec = files.find((f) => f.id === id);
+    if (!rec) return { ok: false, error: 'missing' };
+    if (rec.markerOwned) return { ok: false, error: 'protected' };
+    if (opts.expectedHash !== undefined && rec.hash !== opts.expectedHash) {
+      return { ok: false, error: 'changed' };
+    }
+    const validation = editedFileError(rec.name, editedName, edited.size);
+    if (validation) return { ok: false, error: validation };
+
+    const newHash = await hashBlob(edited);
+    if (newHash === rec.hash && edited.size === rec.size) {
+      return { ok: true, unchanged: true, file: rec };
+    }
+
+    const blob = new Blob([edited], { type: mimeFor(rec.name) });
+    const updated: StoredFile = {
+      ...rec,
+      size: edited.size,
+      hash: newHash,
+      updatedAt: Date.now(),
+    };
+    const next = files.map((f) => (f.id === id ? updated : f));
+    await putFilesAndDataBulk(
+      [{ id: rec.id, blob, name: rec.name }],
+      [{ id: KEY, value: next }]
+    );
+    return { ok: true, file: updated };
+  } catch {
+    return { ok: false, error: 'failed' };
+  }
 }

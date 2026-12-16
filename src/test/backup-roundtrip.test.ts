@@ -16,7 +16,7 @@ import {
   putData,
   putFileBlob,
 } from "@/lib/fileStore";
-import { loadAppData } from "@/lib/dataStore";
+import { loadAppData, type Folder } from "@/lib/dataStore";
 import {
   getFileIntegrityReport,
   listStoredFiles,
@@ -169,6 +169,79 @@ describe("backup round-trip against a real IndexedDB (fake-indexeddb)", () => {
   it("clean library reports no integrity issues", async () => {
     await seedLibrary();
     await expect(getFileIntegrityReport()).resolves.toEqual({ missing: [], orphans: [] });
+  });
+
+  it("File Center metadata, center-scope folders and marker-owned files survive backup round-trip", async () => {
+    await resetDb();
+    const bytesA = new TextEncoder().encode("center-doc");
+    const bytesB = new TextEncoder().encode("marker-photo");
+    const centerMeta: StoredFile = {
+      ...(await metaFor("f_center", "center.docx", bytesA)),
+      centerFolderId: "cf_1",
+      centerOnly: true,
+      moduleId: "workspace",
+    };
+    const markerMeta: StoredFile = {
+      ...(await metaFor("f_marker", "marker.jpg", bytesB)),
+      markerOwned: true,
+      type: "image/jpeg",
+    };
+    const folder: Folder = {
+      id: "cf_1",
+      name: "Archive",
+      parentId: null,
+      scope: "center",
+      createdAt: 10,
+    };
+    await putData("appData", { folders: [folder], language: "ar", theme: "dark" });
+    await putData("storedFiles", [centerMeta, markerMeta]);
+    await putFileBlob("f_center", new Blob([bytesA], { type: centerMeta.type }), "center.docx");
+    await putFileBlob("f_marker", new Blob([bytesB], { type: "image/jpeg" }), "marker.jpg");
+
+    const json = await (await exportBackup()).text();
+    await resetDb();
+    await expect(importBackup(json)).resolves.toEqual({ filesRestored: 2 });
+
+    const restored = await listStoredFiles();
+    expect(restored.find((f) => f.id === "f_center")).toMatchObject({
+      centerFolderId: "cf_1",
+      centerOnly: true,
+      hash: centerMeta.hash,
+      size: bytesA.byteLength,
+    });
+    expect(restored.find((f) => f.id === "f_marker")?.markerOwned).toBe(true);
+    const restoredData = await loadAppData();
+    expect(restoredData.folders).toContainEqual(folder);
+    const blob = await getFileBlob("f_center");
+    expect(Array.from(new Uint8Array(await blob!.arrayBuffer()))).toEqual(Array.from(bytesA));
+  });
+
+  it("older backups without File Center fields load at root while preserving module folders", async () => {
+    await resetDb();
+    const bytes = new TextEncoder().encode("legacy-doc");
+    const legacyMeta = {
+      ...(await metaFor("f_legacy", "legacy.docx", bytes)),
+    };
+    expect("centerFolderId" in legacyMeta).toBe(false);
+    const legacyFolder: Folder = {
+      id: "wf_1",
+      name: "Workspace",
+      parentId: null,
+      scope: "workspace",
+      createdAt: 1,
+    };
+    await putData("appData", { folders: [legacyFolder], language: "fr", theme: "light" });
+    await putData("storedFiles", [legacyMeta]);
+    await putFileBlob("f_legacy", new Blob([bytes], { type: legacyMeta.type }), "legacy.docx");
+
+    const json = await (await exportBackup()).text();
+    await resetDb();
+    await expect(importBackup(json)).resolves.toEqual({ filesRestored: 1 });
+
+    const [restored] = await listStoredFiles();
+    expect(restored?.centerFolderId).toBeUndefined();
+    const restoredData = await loadAppData();
+    expect(restoredData.folders).toEqual([legacyFolder]);
   });
 });
 
