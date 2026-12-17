@@ -6,6 +6,9 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="content" android:mimeType="*/*" />
         </intent>
+        <package android:name="com.microsoft.office.word" />
+        <package android:name="com.microsoft.office.excel" />
+        <package android:name="com.microsoft.office.powerpoint" />
     </queries>
 
     <application

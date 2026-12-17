@@ -2,7 +2,12 @@ const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell } = requ
 const path = require("node:path");
 const fs = require("node:fs");
 const { pathToFileURL } = require("node:url");
-const { openExternalFile } = require("./externalOpen.cjs");
+const {
+  EXPORT_DIR_NAME,
+  STALE_EXPORT_MS,
+  cleanupStaleExports,
+  openExternalFile,
+} = require("./externalOpen.cjs");
 
 // Keep the app name stable: userData (%APPDATA%/TIU) is derived from it, so
 // replacing the portable .exe with a newer build keeps all local data.
@@ -164,9 +169,20 @@ if (!gotLock) {
     });
   });
 
+  // Expired external-open copies: clean up at startup (covers an app that
+  // was closed before its copies expired) and then on a schedule. Copies are
+  // only removed once older than STALE_EXPORT_MS, never immediately on
+  // close, because an external application may still be using the file.
+  const cleanupExpiredExports = () => {
+    void cleanupStaleExports(path.join(app.getPath("temp"), EXPORT_DIR_NAME));
+  };
+
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     registerAppProtocol();
+    cleanupExpiredExports();
+    const cleanupTimer = setInterval(cleanupExpiredExports, STALE_EXPORT_MS);
+    cleanupTimer.unref?.();
     void createWindow();
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) void createWindow();

@@ -89,13 +89,21 @@ const ar = {
   info: "معلومات",
   preview: "معاينة",
   openExternal: "فتح في تطبيق خارجي",
+  openInWord: "فتح في Word",
+  openInExcel: "فتح في Excel",
+  openInPowerPoint: "فتح في PowerPoint",
+  openInPdf: "فتح في قارئ PDF",
+  openInImages: "فتح في تطبيق الصور",
+  addFavorite: "إضافة إلى المفضلة",
+  removeFavorite: "إزالة من المفضلة",
   updateFromEdited: "تحديث من ملف معدّل",
   externalOpenLaunched: "تم فتح الملف في تطبيق خارجي. بعد التعديل استخدم «تحديث من ملف معدّل».",
   externalOpenShared: "تمت مشاركة الملف مع النظام لاختيار تطبيق. لا يضمن المتصفح فتحه تلقائياً.",
   externalOpenDownloaded:
     "تم تنزيل الملف. افتحه في تطبيق مناسب؛ الفتح الخارجي المباشر غير مضمون في المتصفح.",
   externalOpenCancelled: "أُلغيت المشاركة",
-  externalOpenNoApp: "لا يوجد تطبيق متوافق لفتح هذا الملف.",
+  externalOpenNoApp:
+    "التطبيق المطلوب غير مثبت أو لا يوجد تطبيق متوافق لفتح هذا الملف. يمكنك تنزيل الملف وفتحه في تطبيق مناسب.",
   externalOpenMissing: "محتوى الملف غير موجود.",
   externalOpenUnsupported: "لا يمكن فتح هذا النوع من الملفات خارجياً لأسباب أمنية.",
   externalOpenFailed: "تعذر فتح الملف في تطبيق خارجي.",
@@ -116,6 +124,9 @@ const ar = {
   confirm: "تأكيد",
   confirmDelete: "تأكيد الحذف",
   confirmDeleteMsg: "هل أنت متأكد من الحذف نهائياً؟ لا يمكن التراجع عن هذا الإجراء.",
+  deleteProtected:
+    "لا يمكن حذف هذا الملف لأنه مرتبط ببيانات داخلية (مشروع/علامة/خريطة). أزل الارتباط أولاً.",
+  deleteFileFailed: "تعذّر حذف الملف",
   emptyTitle: "لا توجد عناصر بعد",
   emptyMsg: "ابدأ باستيراد الملفات أو إنشاء مجلد لتنظيم محتواك.",
   emptyFileCenter: "لا توجد ملفات في مركز الملفات بعد.",
@@ -208,7 +219,7 @@ const ar = {
   skipIntro: "تخطي",
   emptyProjects: "أنشئ مشروعك الأول لبدء تتبع المهام والتقدم.",
   emptyPresentations: "استورد ملفات PPT أو PPTX لبناء مكتبة العروض.",
-  emptyReports: "استورد ملفات DOCX أو PDF لبناء مكتبة التقارير.",
+  emptyReports: "استورد ملفاتك أو أضف أعمالك لبناء مكتبة التقارير الموحّدة.",
   emptyWorkspace: "استورد المستندات أو أنشئ مجلدات لتنظيم مساحة عملك.",
   emptyBookmarks: "ابحث عن موقع وأضف علامة مرجعية.",
   deleteFolderConfirm:
@@ -654,6 +665,13 @@ const fr: typeof ar = {
   info: "Informations",
   preview: "Aperçu",
   openExternal: "Ouvrir dans une application externe",
+  openInWord: "Ouvrir dans Word",
+  openInExcel: "Ouvrir dans Excel",
+  openInPowerPoint: "Ouvrir dans PowerPoint",
+  openInPdf: "Ouvrir dans un lecteur PDF",
+  openInImages: "Ouvrir dans une application Photos",
+  addFavorite: "Ajouter aux favoris",
+  removeFavorite: "Retirer des favoris",
   updateFromEdited: "Mettre à jour depuis un fichier modifié",
   externalOpenLaunched:
     "Fichier ouvert dans une application externe. Après modification, utilisez « Mettre à jour depuis un fichier modifié ».",
@@ -662,7 +680,8 @@ const fr: typeof ar = {
   externalOpenDownloaded:
     "Fichier téléchargé. Ouvrez-le dans une application compatible ; l’ouverture externe directe n’est pas garantie dans le navigateur.",
   externalOpenCancelled: "Partage annulé",
-  externalOpenNoApp: "Aucune application compatible pour ouvrir ce fichier.",
+  externalOpenNoApp:
+    "L’application demandée n’est pas installée ou aucune application compatible ne peut ouvrir ce fichier. Vous pouvez le télécharger et l’ouvrir dans une application appropriée.",
   externalOpenMissing: "Le contenu du fichier est introuvable.",
   externalOpenUnsupported:
     "Ce type de fichier ne peut pas être ouvert en externe pour des raisons de sécurité.",
@@ -686,6 +705,9 @@ const fr: typeof ar = {
   confirmDelete: "Confirmer la suppression",
   confirmDeleteMsg:
     "Êtes-vous sûr de vouloir supprimer définitivement ? Cette action est irréversible.",
+  deleteProtected:
+    "Impossible de supprimer ce fichier : il est lié à des données internes (projet/repère/carte). Retirez d’abord le lien.",
+  deleteFileFailed: "Impossible de supprimer le fichier",
   emptyTitle: "Aucun élément pour le moment",
   emptyMsg: "Commencez par importer des fichiers ou créer un dossier.",
   emptyFileCenter: "Aucun fichier dans le centre de fichiers pour le moment.",
@@ -778,7 +800,8 @@ const fr: typeof ar = {
   skipIntro: "Passer",
   emptyProjects: "Créez votre premier projet pour suivre les tâches et la progression.",
   emptyPresentations: "Importez des fichiers PPT/PPTX pour constituer votre bibliothèque.",
-  emptyReports: "Importez des fichiers DOCX/PDF pour constituer votre bibliothèque.",
+  emptyReports:
+    "Importez vos fichiers ou ajoutez vos travaux pour constituer la bibliothèque unifiée des rapports.",
   emptyWorkspace: "Importez des documents ou créez des dossiers pour organiser votre espace.",
   emptyBookmarks: "Recherchez un lieu et ajoutez un favori.",
   deleteFolderConfirm:

@@ -1,6 +1,221 @@
 {
-  "capturedAt": "2026-12-15T23:09:26.499934+00:00",
+  "capturedAt": "2026-12-17T10:21:14.836853+00:00",
   "entries": [
+    {
+      "id": "6fb1dfd54ee4d583c9534b15a355ee743d216935",
+      "shortId": "6fb1dfd",
+      "date": "2026-12-17T11:11:55+01:00",
+      "subject": "chore(history): commit refreshed change-history snapshot",
+      "merge": false,
+      "files": [
+        "src/lib/change-history.json"
+      ]
+    },
+    {
+      "id": "ef916afe332f63d167f2ba78da0179011f48c88c",
+      "shortId": "ef916af",
+      "date": "2026-12-17T01:07:26+01:00",
+      "subject": "tests: Reports unified library + externalOpen Office package + favorite + protected delete",
+      "merge": false,
+      "files": [
+        "src/test/android-external-open.test.ts",
+        "src/test/external-open.test.ts",
+        "src/test/file-center-lib.test.ts",
+        "src/test/reports-library.test.tsx"
+      ]
+    },
+    {
+      "id": "45bc150270e675f43d4cddce5ff726b38d816c26",
+      "shortId": "45bc150",
+      "date": "2026-12-17T01:07:17+01:00",
+      "subject": "FileBrowser: block delete on protected files (shared safety fix)",
+      "merge": false,
+      "files": [
+        "src/components/FileBrowser.tsx"
+      ]
+    },
+    {
+      "id": "5e597d919730b3569c11fd824e098fa1499773a7",
+      "shortId": "5e597d9",
+      "date": "2026-12-17T01:07:12+01:00",
+      "subject": "i18n: AR/FR strings for Reports native open, favorites, protected delete",
+      "merge": false,
+      "files": [
+        "src/lib/i18n.ts"
+      ]
+    },
+    {
+      "id": "98fce97a34880deb1581dfc7126fae1f0aaa86fe",
+      "shortId": "98fce97",
+      "date": "2026-12-17T01:07:07+01:00",
+      "subject": "FileCenterScreen: shared variant=center|reports with reports-native features",
+      "merge": false,
+      "files": [
+        "src/screens/FileCenterScreen.tsx"
+      ]
+    },
+    {
+      "id": "6b92ab19fb2373379f11a225dbb14e70478475bb",
+      "shortId": "6b92ab1",
+      "date": "2026-12-17T01:06:58+01:00",
+      "subject": "ReportsScreen: switch to unified FileCenterPage variant=reports",
+      "merge": false,
+      "files": [
+        "src/screens/ReportsScreen.tsx"
+      ]
+    },
+    {
+      "id": "c4ba6d3730ac9141b8b93dd4c01222fafd571ae5",
+      "shortId": "c4ba6d3",
+      "date": "2026-12-17T01:06:47+01:00",
+      "subject": "externalOpen: native Office package preference + missing-app detection",
+      "merge": false,
+      "files": [
+        "android/app/src/main/AndroidManifest.xml",
+        "android/app/src/main/java/com/tiu/intel/ExternalOpenPlugin.java",
+        "src/lib/androidExternalOpen.ts",
+        "src/lib/externalOpen.ts"
+      ]
+    },
+    {
+      "id": "698af1bab04992de9802f7b08c26c9ea4bff4129",
+      "shortId": "698af1b",
+      "date": "2026-12-17T01:06:39+01:00",
+      "subject": "fileCenter: add favoriteOnly query + applyFileFavorite metadata-only toggle",
+      "merge": false,
+      "files": [
+        "src/lib/fileCenter.ts"
+      ]
+    },
+    {
+      "id": "28e60d1cd33cc8fdd587a859ec90faa19d2b53b5",
+      "shortId": "28e60d1",
+      "date": "2026-12-17T00:02:43+01:00",
+      "subject": "feat(file-center): complete external app integration",
+      "merge": false,
+      "files": [
+        "android/app/src/main/AndroidManifest.xml",
+        "android/app/src/main/java/com/tiu/intel/ExternalOpenPlugin.java",
+        "android/app/src/main/java/com/tiu/intel/MainActivity.java",
+        "android/app/src/main/res/xml/file_paths.xml",
+        "electron/externalOpen.cjs",
+        "electron/main.cjs",
+        "electron/preload.cjs",
+        "package.json",
+        "src/components/FileBrowser.tsx",
+        "src/components/Shell.tsx",
+        "src/lib/androidExternalOpen.ts",
+        "src/lib/dataStore.ts",
+        "src/lib/externalOpen.ts",
+        "src/lib/fileCenter.ts",
+        "src/lib/fileService.ts",
+        "src/lib/i18n.ts",
+        "src/lib/nativeSave.ts",
+        "src/lib/pages.ts",
+        "src/routeTree.gen.ts",
+        "src/routes/files.tsx",
+        "src/screens/FileCenterScreen.tsx",
+        "src/test/android-external-open.test.ts",
+        "src/test/app-routing.test.tsx",
+        "src/test/backup-roundtrip.test.ts",
+        "src/test/capacitor-native.test.ts",
+        "src/test/electron-external-open.test.ts",
+        "src/test/external-open.test.ts",
+        "src/test/file-center-lib.test.ts",
+        "src/test/file-center.test.tsx",
+        "src/test/file-replace.test.ts",
+        "src/test/shell-navigation.test.tsx"
+      ]
+    },
+    {
+      "id": "f491d01b1457b79698ede2faecf931040ca1fcd9",
+      "shortId": "f491d01",
+      "date": "2026-12-16T00:09:30+01:00",
+      "subject": "Merge branch 'feat/layered-offline-regions': layered offline region maps (vector PMTiles, 2D + 3D), region-build workflow, PMTiles spike",
+      "merge": true,
+      "files": [
+        ".github/workflows/pmtiles-spike.yml",
+        "bun.lock",
+        "capacitor.config.ts",
+        "package-lock.json",
+        "package.json",
+        "public/fonts/glyphs/Noto Sans Italic/0-255.pbf",
+        "public/fonts/glyphs/Noto Sans Italic/1024-1279.pbf",
+        "public/fonts/glyphs/Noto Sans Italic/1280-1535.pbf",
+        "public/fonts/glyphs/Noto Sans Italic/1536-1791.pbf",
+        "public/fonts/glyphs/Noto Sans Italic/1792-2047.pbf",
+        "public/fonts/glyphs/Noto Sans Italic/256-511.pbf",
+        "public/fonts/glyphs/Noto Sans Italic/512-767.pbf",
+        "public/fonts/glyphs/Noto Sans Italic/768-1023.pbf",
+        "public/fonts/glyphs/Noto Sans Italic/8192-8447.pbf",
+        "public/fonts/glyphs/Noto Sans Medium/0-255.pbf",
+        "public/fonts/glyphs/Noto Sans Medium/1024-1279.pbf",
+        "public/fonts/glyphs/Noto Sans Medium/1280-1535.pbf",
+        "public/fonts/glyphs/Noto Sans Medium/1536-1791.pbf",
+        "public/fonts/glyphs/Noto Sans Medium/1792-2047.pbf",
+        "public/fonts/glyphs/Noto Sans Medium/256-511.pbf",
+        "public/fonts/glyphs/Noto Sans Medium/512-767.pbf",
+        "public/fonts/glyphs/Noto Sans Medium/768-1023.pbf",
+        "public/fonts/glyphs/Noto Sans Medium/8192-8447.pbf",
+        "public/fonts/glyphs/Noto Sans Regular/0-255.pbf",
+        "public/fonts/glyphs/Noto Sans Regular/1024-1279.pbf",
+        "public/fonts/glyphs/Noto Sans Regular/1280-1535.pbf",
+        "public/fonts/glyphs/Noto Sans Regular/1536-1791.pbf",
+        "public/fonts/glyphs/Noto Sans Regular/1792-2047.pbf",
+        "public/fonts/glyphs/Noto Sans Regular/256-511.pbf",
+        "public/fonts/glyphs/Noto Sans Regular/512-767.pbf",
+        "public/fonts/glyphs/Noto Sans Regular/768-1023.pbf",
+        "public/fonts/glyphs/Noto Sans Regular/8192-8447.pbf",
+        "public/sprites/v4/light.json",
+        "public/sprites/v4/light.png",
+        "public/sprites/v4/light@2x.json",
+        "public/sprites/v4/light@2x.png",
+        "public/tunis-spike.pmtiles",
+        "scripts/fetch-basemap-fonts.py",
+        "scripts/make-spike-pmtiles.py",
+        "src/components/OfflineRegionsPanel.tsx",
+        "src/lib/change-history.json",
+        "src/lib/i18n.ts",
+        "src/lib/mapReportCapture.ts",
+        "src/lib/offlineRegions.ts",
+        "src/lib/offlineRegionsLeaflet.ts",
+        "src/lib/offlineRegionsMaplibre.ts",
+        "src/lib/pmtilesSpike.ts",
+        "src/routeTree.gen.ts",
+        "src/routes/pmtiles-spike.tsx",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/screens/PmtilesSpikeScreen.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/offline-regions-capture.test.ts",
+        "src/test/offline-regions-maplibre.test.ts",
+        "src/test/offline-regions-panel.test.tsx",
+        "src/test/offline-regions-workflow.test.ts",
+        "src/test/offline-regions.test.ts",
+        "src/test/pmtiles-spike.test.ts",
+        "vite.config.ts"
+      ]
+    },
+    {
+      "id": "e99c6ebdb469961af4508e2ae3362fb19577433b",
+      "shortId": "e99c6eb",
+      "date": "2026-12-16T00:09:26+01:00",
+      "subject": "Refresh change-history snapshot for layered offline regions",
+      "merge": false,
+      "files": [
+        "src/lib/change-history.json"
+      ]
+    },
+    {
+      "id": "0ac545179e348066f149a5d73b5bcd88e2fb96f0",
+      "shortId": "0ac5451",
+      "date": "2026-12-15T23:39:29+01:00",
+      "subject": "tile_type in header-json is lowercase 'mvt'",
+      "merge": false,
+      "files": [
+        ".github/workflows/build-region-pmtiles.yml"
+      ]
+    },
     {
       "id": "1c19e2e424de476b5a02624cdc177903ce70cbf2",
       "shortId": "1c19e2e",
@@ -12,10 +227,30 @@
       ]
     },
     {
+      "id": "6626676bfb9444f040b988f565ae26db9b7f8824",
+      "shortId": "6626676",
+      "date": "2026-12-15T23:36:57+01:00",
+      "subject": "pmtiles CLI binary is named go-pmtiles, not pmtiles",
+      "merge": false,
+      "files": [
+        ".github/workflows/build-region-pmtiles.yml"
+      ]
+    },
+    {
       "id": "433df24d7c7224285e89a96b8cc8ba92391acafc",
       "shortId": "433df24",
       "date": "2026-12-15T23:36:55+01:00",
       "subject": "pmtiles CLI binary is named go-pmtiles, not pmtiles",
+      "merge": false,
+      "files": [
+        ".github/workflows/build-region-pmtiles.yml"
+      ]
+    },
+    {
+      "id": "4b6e703df52c56444f6792ff74e6a13417da01ad",
+      "shortId": "4b6e703",
+      "date": "2026-12-15T23:34:30+01:00",
+      "subject": "Call pmtiles by absolute workspace path in region workflow",
       "merge": false,
       "files": [
         ".github/workflows/build-region-pmtiles.yml"
@@ -33,6 +268,16 @@
       ]
     },
     {
+      "id": "e55ad0dc9033604fd95a486a1c4a71be2cae8241",
+      "shortId": "e55ad0d",
+      "date": "2026-12-15T23:31:49+01:00",
+      "subject": "Fix pmtiles CLI lookup in region workflow (pin GOBIN to workspace)",
+      "merge": false,
+      "files": [
+        ".github/workflows/build-region-pmtiles.yml"
+      ]
+    },
+    {
       "id": "17d5245daee970d64098277c6fa23763120affa4",
       "shortId": "17d5245",
       "date": "2026-12-15T23:31:46+01:00",
@@ -41,6 +286,16 @@
       "files": [
         ".github/workflows/build-region-pmtiles.yml",
         "src/test/offline-regions-workflow.test.ts"
+      ]
+    },
+    {
+      "id": "4c83b94c7e9b419bd44413eb324e80626b3b0748",
+      "shortId": "4c83b94",
+      "date": "2026-12-15T23:28:44+01:00",
+      "subject": "Add 'Build region PMTiles' manual workflow",
+      "merge": false,
+      "files": [
+        ".github/workflows/build-region-pmtiles.yml"
       ]
     },
     {
@@ -120,6 +375,34 @@
         "src/routes/pmtiles-spike.tsx",
         "src/screens/PmtilesSpikeScreen.tsx",
         "src/test/pmtiles-spike.test.ts"
+      ]
+    },
+    {
+      "id": "a32f94841214524adda477cfacb196debc4e7aca",
+      "shortId": "a32f948",
+      "date": "2026-12-15T09:23:40+01:00",
+      "subject": "Merge branch 'feat/marker-detail-card' into main: layer manager, marker customization, photos, timeline and heatmap",
+      "merge": true,
+      "files": [
+        "src/components/LayerManager.tsx",
+        "src/components/PointDetailSheet.tsx",
+        "src/components/TimelineBar.tsx",
+        "src/lib/dataStore.ts",
+        "src/lib/geo.ts",
+        "src/lib/heat.ts",
+        "src/lib/i18n.ts",
+        "src/lib/mapReport.ts",
+        "src/lib/mapReportCapture.ts",
+        "src/lib/markerPhotos.ts",
+        "src/screens/Geo3DScreen.tsx",
+        "src/screens/GeoScreen.tsx",
+        "src/test/geo2d-map.test.tsx",
+        "src/test/geo3d-map.test.tsx",
+        "src/test/heat.test.ts",
+        "src/test/layer-manager.test.tsx",
+        "src/test/marker-photos.test.ts",
+        "src/test/point-detail-sheet.test.tsx",
+        "src/test/timeline.test.ts"
       ]
     },
     {

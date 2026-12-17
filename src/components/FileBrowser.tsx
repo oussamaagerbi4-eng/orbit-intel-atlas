@@ -34,6 +34,7 @@ import {
   type StoredFile,
 } from '@/lib/fileService';
 import { uid, type Folder as FolderType } from '@/lib/dataStore';
+import { fileReferences } from '@/lib/fileCenter';
 import { FileTypeIcon } from '@/components/FileTypeIcon';
 import { EmptyState } from '@/components/EmptyState';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -138,6 +139,11 @@ export function FileBrowser({
 
   async function handleDelete() {
     if (!deleteTarget) return;
+    if (deleteTarget.markerOwned || fileReferences(deleteTarget.id, data).length > 0) {
+      setDeleteTarget(null);
+      showToast(t(lang, 'deleteProtected'));
+      return;
+    }
     await deleteStoredFile(deleteTarget.id);
     setFiles((prev) => prev.filter((f) => f.id !== deleteTarget.id));
     void logActivity('delete', deleteTarget.name, t(lang, 'fileDeleted'));

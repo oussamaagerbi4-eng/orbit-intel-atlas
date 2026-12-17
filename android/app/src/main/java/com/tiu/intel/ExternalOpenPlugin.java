@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Base64;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -23,12 +25,56 @@ import java.util.UUID;
 @CapacitorPlugin(name = "ExternalOpen")
 public class ExternalOpenPlugin extends Plugin {
 
-    private static final long STALE_EXPORT_MS = 24L * 60L * 60L * 1000L;
-    private static final java.util.Set<String> BLOCKED_EXTENSIONS = new java.util.HashSet<>(
+    // Temporary exported copies expire after 15 minutes. They are never
+    // deleted immediately when the app closes, because an external
+    // application may still be using the file; expired copies are removed
+    // on schedule and at the next app startup (see load() below).
+    private static final long STALE_EXPORT_MS = 15L * 60L * 1000L;
+    // Allowlist of safe types that may be handed to an external application.
+    // Everything else (including executables, archives and extensionless
+    // files) is refused. Macro-enabled Office formats, HTML and SVG are
+    // blocked explicitly as defense in depth, even though the allowlist
+    // excludes them.
+    private static final java.util.Set<String> ALLOWED_EXTENSIONS = new java.util.HashSet<>(
         java.util.Arrays.asList(
-            "apk", "app", "bat", "cmd", "com", "cpl", "deb", "dmg", "exe", "hta", "jar",
-            "js", "jse", "lnk", "msi", "pkg", "ps1", "reg", "rpm", "scr", "sh", "vbe",
-            "vbs", "wsf", "wsh"
+            "pdf", "doc", "docx", "rtf", "odt", "xls", "xlsx", "csv", "ppt",
+            "pptx", "txt", "md", "jpg", "jpeg", "png", "gif", "webp", "kml", "kmz"
+        )
+    );
+    private static final java.util.Set<String> BLOCKED_EXTENSIONS = new java.util.HashSet<>(
+        java.util.Arrays.asList("docm", "xlsm", "pptm", "htm", "html", "svg")
+    );
+
+    private final Handler cleanupHandler = new Handler(Looper.getMainLooper());
+    private final Runnable scheduledCleanup = new Runnable() {
+        @Override
+        public void run() {
+            cleanupExpiredExports();
+            cleanupHandler.postDelayed(this, STALE_EXPORT_MS);
+        }
+    };
+
+    @Override
+    public void load() {
+        super.load();
+        // App startup: drop copies that expired while the app was closed,
+        // then keep cleaning up expired copies on schedule.
+        cleanupExpiredExports();
+        cleanupHandler.postDelayed(scheduledCleanup, STALE_EXPORT_MS);
+    }
+
+    private void cleanupExpiredExports() {
+        Context context = getContext();
+        if (context == null) {
+            return;
+        }
+        cleanupStaleExports(new File(context.getCacheDir(), "external-open"));
+    }
+    private static final java.util.Set<String> PREFERRED_PACKAGES = new java.util.HashSet<>(
+        java.util.Arrays.asList(
+            "com.microsoft.office.word",
+            "com.microsoft.office.excel",
+            "com.microsoft.office.powerpoint"
         )
     );
 
@@ -37,11 +83,12 @@ public class ExternalOpenPlugin extends Plugin {
         String filename = call.getString("filename", "file");
         String data = call.getString("data");
         String mimeType = normalizeMimeType(call.getString("mimeType"));
+        String preferredPackage = normalizePreferredPackage(call.getString("preferredPackage"));
         if (data == null || data.isEmpty()) {
             call.resolve(status("failed"));
             return;
         }
-        if (isBlockedFilename(filename)) {
+        if (!isAllowedFilename(filename)) {
             call.resolve(status("unsupported"));
             return;
         }
@@ -110,6 +157,43 @@ public class ExternalOpenPlugin extends Plugin {
                 return;
             }
 
+            // Office files target the matching Microsoft app when installed.
+            // If it is absent we report no-app (the UI then offers download)
+            // instead of silently opening a different app under a Word/Excel/
+            // PowerPoint label.
+            if (preferredPackage != null) {
+                boolean installed = false;
+                for (ResolveInfo info : handlers) {
+                    if (info.activityInfo != null
+                        && preferredPackage.equals(info.activityInfo.packageName)) {
+                        installed = true;
+                        break;
+                    }
+                }
+                if (!installed) {
+                    deleteRecursively(exportDir);
+                    call.resolve(status("no-app"));
+                    return;
+                }
+                Intent targeted = new Intent(intent);
+                targeted.setPackage(preferredPackage);
+                targeted.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                final File cleanupOnFailure = exportDir;
+                getBridge().executeOnMainThread(() -> {
+                    try {
+                        activity.startActivity(targeted);
+                        call.resolve(status("opened"));
+                    } catch (ActivityNotFoundException ex) {
+                        deleteRecursively(cleanupOnFailure);
+                        call.resolve(status("no-app"));
+                    } catch (Exception ex) {
+                        deleteRecursively(cleanupOnFailure);
+                        call.resolve(status("failed"));
+                    }
+                });
+                return;
+            }
+
             Intent chooser = Intent.createChooser(intent, null);
             chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
 
@@ -147,13 +231,21 @@ public class ExternalOpenPlugin extends Plugin {
         return "*/*";
     }
 
-    private boolean isBlockedFilename(String raw) {
+    private String normalizePreferredPackage(String preferredPackage) {
+        if (preferredPackage != null && PREFERRED_PACKAGES.contains(preferredPackage)) {
+            return preferredPackage;
+        }
+        return null;
+    }
+
+    private boolean isAllowedFilename(String raw) {
         String base = safeFilename(raw);
         int dot = base.lastIndexOf('.');
         if (dot < 0 || dot == base.length() - 1) {
             return false;
         }
-        return BLOCKED_EXTENSIONS.contains(base.substring(dot + 1).toLowerCase(java.util.Locale.ROOT));
+        String ext = base.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        return !BLOCKED_EXTENSIONS.contains(ext) && ALLOWED_EXTENSIONS.contains(ext);
     }
 
     private String safeFilename(String raw) {

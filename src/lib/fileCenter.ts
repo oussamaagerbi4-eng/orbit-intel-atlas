@@ -97,6 +97,7 @@ export interface FileQueryOptions {
   category: FileCategoryFilter;
   query: string;
   sortKey: FileSortKey;
+  favoriteOnly?: boolean;
 }
 
 export function queryCenterFiles(files: StoredFile[], opts: FileQueryOptions): StoredFile[] {
@@ -107,6 +108,7 @@ export function queryCenterFiles(files: StoredFile[], opts: FileQueryOptions): S
     if (opts.category !== "all" && categoryOfFile(file.name, file.type) !== opts.category) {
       return false;
     }
+    if (opts.favoriteOnly && !file.favorite) return false;
     if (needle && !file.name.toLowerCase().includes(needle)) return false;
     return true;
   });
@@ -216,6 +218,15 @@ export function applyFileRename(
   return files.map((file) =>
     file.id === id && file.name !== trimmed ? { ...file, name: trimmed, updatedAt: now } : file,
   );
+}
+
+/** Metadata-only favorite toggle: content and sort timestamp stay untouched. */
+export function applyFileFavorite(
+  files: StoredFile[],
+  id: string,
+  favorite: boolean,
+): StoredFile[] {
+  return files.map((file) => (file.id === id ? { ...file, favorite } : file));
 }
 
 /** Restores only the metadata captured in a snapshot (used by the undo bar). */

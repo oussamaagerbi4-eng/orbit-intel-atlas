@@ -23,11 +23,14 @@ import {
   List,
   RotateCcw,
   Files,
+  Star,
+  Trash2,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { t, type TranslationKey } from "@/lib/i18n";
 import {
   applyCenterFolderMove,
+  applyFileFavorite,
   applyFileRename,
   categoryOfFile,
   centerFolderAncestors,
@@ -44,6 +47,7 @@ import {
   type FileSnapshotEntry,
 } from "@/lib/fileCenter";
 import {
+  deleteStoredFile,
   editedFileError,
   importFile,
   listStoredFiles,
@@ -57,6 +61,7 @@ import { openFileExternally, type ExternalOpenStatus } from "@/lib/externalOpen"
 import { uid, type Folder as FolderType } from "@/lib/dataStore";
 import { FileTypeIcon } from "@/components/FileTypeIcon";
 import { EmptyState } from "@/components/EmptyState";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CustomSelect } from "@/components/CustomSelect";
 import { Modal } from "@/components/Modal";
 import { PreviewModal } from "@/components/PreviewModal";
@@ -119,15 +124,35 @@ function referenceLabelKey(ref: FileReferenceKind): TranslationKey {
   return "refCustomMap";
 }
 
-export function FileCenterPage() {
+const REPORTS_ACCEPT =
+  ".doc,.docx,.rtf,.odt,.pdf,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.md,.json,.xml,.log,.png,.jpg,.jpeg,.webp,.svg,.gif,.avif,.bmp,.zip,.rar,.7z";
+
+/** Native-first action label per file kind (Word/Excel/PowerPoint/PDF/images). */
+function externalOpenLabelKey(file: StoredFile): TranslationKey {
+  const category = categoryOfFile(file.name, file.type);
+  if (category === "word") return "openInWord";
+  if (category === "excel") return "openInExcel";
+  if (category === "powerpoint") return "openInPowerPoint";
+  if (category === "pdf") return "openInPdf";
+  if (category === "image") return "openInImages";
+  return "openExternal";
+}
+
+export function FileCenterPage({
+  variant = "center",
+}: {
+  variant?: "center" | "reports";
+} = {}) {
   const { data, files, setFiles, mutate, logActivity, showToast } = useApp();
   const lang = data.language;
+  const isReports = variant === "reports";
 
   const [rawFolderId, setRawFolderId] = useState<string | null>(null);
   const [category, setCategory] = useState<FileCategoryFilter>("all");
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useState<FileSortKey>("date");
   const [view, setView] = useState<"grid" | "list">("grid");
+  const [favOnly, setFavOnly] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [folderName, setFolderName] = useState("");
@@ -143,6 +168,12 @@ export function FileCenterPage() {
     edited: File;
   } | null>(null);
   const [replaceBusy, setReplaceBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<StoredFile | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [openNotice, setOpenNotice] = useState<{
+    file: StoredFile;
+    status: ExternalOpenStatus;
+  } | null>(null);
   const [undo, setUndo] = useState<{
     snapshot: FileSnapshotEntry[];
     labelKey: TranslationKey;
@@ -171,8 +202,15 @@ export function FileCenterPage() {
   const moveFolderOptions = useMemo(() => centerFolderOptions(data.folders), [data.folders]);
 
   const visible = useMemo(
-    () => queryCenterFiles(files, { folderId, category, query, sortKey }),
-    [files, folderId, category, query, sortKey],
+    () =>
+      queryCenterFiles(files, {
+        folderId,
+        category,
+        query,
+        sortKey,
+        favoriteOnly: isReports && favOnly,
+      }),
+    [files, folderId, category, query, sortKey, isReports, favOnly],
   );
 
   const protectionById = useMemo(() => {
@@ -349,11 +387,49 @@ export function FileCenterPage() {
   }
 
   async function handleOpenExternal(file: StoredFile) {
+    setOpenNotice(null);
     try {
       const result = await openFileExternally(file);
       showToast(t(lang, EXTERNAL_OPEN_TOAST_KEYS[result.status]));
+      if (isReports && (result.status === "no-app" || result.status === "failed")) {
+        setOpenNotice({ file, status: result.status });
+      }
     } catch {
       showToast(t(lang, "externalOpenFailed"));
+      if (isReports) setOpenNotice({ file, status: "failed" });
+    }
+  }
+
+  async function handleToggleFavorite(file: StoredFile) {
+    if (!isReports) return;
+    const saved = await setFiles((prev) => {
+      const current = prev.find((f) => f.id === file.id);
+      if (!current) return prev;
+      return applyFileFavorite(prev, file.id, !current.favorite);
+    });
+    if (!saved) return;
+  }
+
+  async function handleDeleteFile() {
+    if (!deleteTarget || deleting) return;
+    const target = deleteTarget;
+    if (target.markerOwned || fileReferences(target.id, data).length > 0) {
+      setDeleteTarget(null);
+      showToast(t(lang, "deleteProtected"));
+      return;
+    }
+    setDeleting(true);
+    try {
+      await deleteStoredFile(target.id);
+      await setFiles((prev) => prev.filter((f) => f.id !== target.id));
+      if (openNotice?.file.id === target.id) setOpenNotice(null);
+      void logActivity("delete", target.name, t(lang, "fileDeleted"));
+      showToast(t(lang, "fileDeleted"));
+      setDeleteTarget(null);
+    } catch {
+      showToast(t(lang, "deleteFileFailed"));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -427,6 +503,7 @@ export function FileCenterPage() {
         ref={inputRef}
         type="file"
         multiple
+        accept={isReports ? REPORTS_ACCEPT : undefined}
         aria-label={t(lang, "importFromDevice")}
         className="hidden"
         onChange={(e) => {
@@ -434,16 +511,18 @@ export function FileCenterPage() {
           e.target.value = "";
         }}
       />
-      <input
-        ref={replaceInputRef}
-        type="file"
-        aria-label={t(lang, "updateFromEdited")}
-        className="hidden"
-        onChange={(e) => {
-          handleEditedFileSelected(e.target.files);
-          e.target.value = "";
-        }}
-      />
+      {!isReports && (
+        <input
+          ref={replaceInputRef}
+          type="file"
+          aria-label={t(lang, "updateFromEdited")}
+          className="hidden"
+          onChange={(e) => {
+            handleEditedFileSelected(e.target.files);
+            e.target.value = "";
+          }}
+        />
+      )}
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -489,6 +568,20 @@ export function FileCenterPage() {
           ]}
           className="glass rounded-xl px-3 py-2.5 text-sm cursor-pointer bg-transparent flex items-center gap-2 shrink-0"
         />
+        {isReports && (
+          <button
+            type="button"
+            onClick={() => setFavOnly((value) => !value)}
+            aria-label={t(lang, "favoritesOnly")}
+            title={t(lang, "favoritesOnly")}
+            aria-pressed={favOnly}
+            className={`p-2.5 rounded-xl glass transition-all ${
+              favOnly ? "text-amber-400 border-amber-400/40" : "text-surface-400"
+            }`}
+          >
+            <Star size={16} className={favOnly ? "fill-amber-400" : ""} />
+          </button>
+        )}
         <button
           type="button"
           onClick={toggleSelectAll}
@@ -521,6 +614,35 @@ export function FileCenterPage() {
           </button>
         </div>
       </div>
+
+      {/* Open fallback notice (Reports): explain and offer download */}
+      {isReports && openNotice && (
+        <div
+          role="alert"
+          className="glass rounded-xl px-3 py-2.5 flex flex-wrap items-center gap-2 border border-amber-500/30 text-sm"
+        >
+          <span className="flex-1 min-w-40">
+            {t(lang, openNotice.status === "failed" ? "externalOpenFailed" : "externalOpenNoApp")} —{" "}
+            {openNotice.file.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => void downloadStoredFile(openNotice.file.id)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-600 hover:bg-accent-700 text-white text-xs font-medium"
+          >
+            <Download size={13} />
+            {t(lang, "download")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpenNotice(null)}
+            aria-label={t(lang, "close")}
+            className="p-1.5 rounded-lg text-surface-400 hover:text-accent-500"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* Type filters */}
       <div
@@ -647,9 +769,9 @@ export function FileCenterPage() {
         <EmptyState
           title={t(lang, "emptyTitle")}
           message={
-            folderId || query.trim() || category !== "all"
+            folderId || query.trim() || category !== "all" || (isReports && favOnly)
               ? t(lang, "noMatchingFiles")
-              : t(lang, "emptyFileCenter")
+              : t(lang, isReports ? "emptyReports" : "emptyFileCenter")
           }
           icon={<Files size={28} />}
         />
@@ -673,6 +795,7 @@ export function FileCenterPage() {
                 selected={selected.has(f.id)}
                 protectedFile={protectedFile}
                 referenceHint={referenceHint}
+                reportsMode={isReports}
                 onToggleSelect={() => {
                   if (!protectedFile) toggleSelect(f.id);
                 }}
@@ -683,6 +806,8 @@ export function FileCenterPage() {
                 onRename={() => openRename(f)}
                 onMove={() => openMove([f.id])}
                 onInfo={() => setInfoTarget(f)}
+                onToggleFavorite={() => void handleToggleFavorite(f)}
+                onDelete={() => setDeleteTarget(f)}
               />
             );
           })}
@@ -732,9 +857,39 @@ export function FileCenterPage() {
                   <span className="text-[11px] text-surface-400 hidden sm:block">
                     {formatBytes(f.size)}
                   </span>
+                  {isReports && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void handleToggleFavorite(f)}
+                        aria-label={t(lang, f.favorite ? "removeFavorite" : "addFavorite")}
+                        aria-pressed={f.favorite}
+                        title={t(lang, f.favorite ? "removeFavorite" : "addFavorite")}
+                        className="p-1.5 rounded-lg hover:bg-surface-200/70 dark:hover:bg-surface-700/70 shrink-0"
+                      >
+                        <Star
+                          size={15}
+                          className={
+                            f.favorite ? "fill-amber-400 text-amber-400" : "text-surface-400"
+                          }
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenExternal(f)}
+                        className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-accent-500/15 hover:bg-accent-500/25 text-accent-600 dark:text-accent-400 text-[11px] font-medium border border-accent-500/30 transition-colors"
+                      >
+                        <ExternalLink size={12} />
+                        {t(lang, externalOpenLabelKey(f))}
+                      </button>
+                    </>
+                  )}
                   <FileActions
                     lang={lang}
                     protectedFile={protectedFile}
+                    reportsMode={isReports}
+                    isFavorite={f.favorite}
+                    openLabel={isReports ? t(lang, externalOpenLabelKey(f)) : undefined}
                     onPreview={() => setPreviewTarget(f)}
                     onDownload={() => void downloadStoredFile(f.id)}
                     onOpenExternal={() => void handleOpenExternal(f)}
@@ -742,6 +897,8 @@ export function FileCenterPage() {
                     onRename={() => openRename(f)}
                     onMove={() => openMove([f.id])}
                     onInfo={() => setInfoTarget(f)}
+                    onToggleFavorite={() => void handleToggleFavorite(f)}
+                    onDelete={() => setDeleteTarget(f)}
                   />
                 </li>
               );
@@ -914,53 +1071,67 @@ export function FileCenterPage() {
         )}
       </Modal>
 
-      {/* Replace content from edited file modal */}
-      <Modal
-        open={!!replaceCheck}
-        onClose={() => {
-          if (!replaceBusy) setReplaceCheck(null);
-        }}
-        title={t(lang, "replaceEditedTitle")}
-        width="max-w-sm"
-      >
-        {replaceCheck && (
-          <div className="space-y-4 text-sm">
-            <p>{t(lang, "replaceEditedMsg")}</p>
-            <div className="rounded-xl bg-surface-100 dark:bg-surface-800/70 p-3 text-xs space-y-1.5">
-              <div className="flex justify-between gap-3">
-                <span className="truncate">{replaceCheck.target.name}</span>
-                <span className="shrink-0 text-surface-400">
-                  {formatBytes(replaceCheck.target.size)}
-                </span>
+      {/* Replace content from edited file modal (File Center only) */}
+      {!isReports && (
+        <Modal
+          open={!!replaceCheck}
+          onClose={() => {
+            if (!replaceBusy) setReplaceCheck(null);
+          }}
+          title={t(lang, "replaceEditedTitle")}
+          width="max-w-sm"
+        >
+          {replaceCheck && (
+            <div className="space-y-4 text-sm">
+              <p>{t(lang, "replaceEditedMsg")}</p>
+              <div className="rounded-xl bg-surface-100 dark:bg-surface-800/70 p-3 text-xs space-y-1.5">
+                <div className="flex justify-between gap-3">
+                  <span className="truncate">{replaceCheck.target.name}</span>
+                  <span className="shrink-0 text-surface-400">
+                    {formatBytes(replaceCheck.target.size)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="truncate">{replaceCheck.edited.name}</span>
+                  <span className="shrink-0 text-surface-400">
+                    {formatBytes(replaceCheck.edited.size)}
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between gap-3">
-                <span className="truncate">{replaceCheck.edited.name}</span>
-                <span className="shrink-0 text-surface-400">
-                  {formatBytes(replaceCheck.edited.size)}
-                </span>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={replaceBusy}
+                  onClick={() => setReplaceCheck(null)}
+                  className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700 disabled:opacity-50"
+                >
+                  {t(lang, "cancel")}
+                </button>
+                <button
+                  type="button"
+                  disabled={replaceBusy}
+                  onClick={() => void handleConfirmReplace()}
+                  className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 disabled:opacity-50 text-white"
+                >
+                  {t(lang, "replaceEditedConfirm")}
+                </button>
               </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={replaceBusy}
-                onClick={() => setReplaceCheck(null)}
-                className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700 disabled:opacity-50"
-              >
-                {t(lang, "cancel")}
-              </button>
-              <button
-                type="button"
-                disabled={replaceBusy}
-                onClick={() => void handleConfirmReplace()}
-                className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 disabled:opacity-50 text-white"
-              >
-                {t(lang, "replaceEditedConfirm")}
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+          )}
+        </Modal>
+      )}
+
+      {isReports && (
+        <ConfirmDialog
+          open={!!deleteTarget}
+          title={t(lang, "confirmDelete")}
+          message={`${t(lang, "confirmDeleteMsg")} — ${deleteTarget?.name ?? ""}`}
+          onConfirm={() => void handleDeleteFile()}
+          onCancel={() => {
+            if (!deleting) setDeleteTarget(null);
+          }}
+        />
+      )}
 
       <PreviewModal file={previewTarget} onClose={() => setPreviewTarget(null)} />
     </div>
@@ -982,6 +1153,7 @@ function FileCard({
   selected,
   protectedFile,
   referenceHint,
+  reportsMode = false,
   onToggleSelect,
   onPreview,
   onDownload,
@@ -990,12 +1162,15 @@ function FileCard({
   onRename,
   onMove,
   onInfo,
+  onToggleFavorite,
+  onDelete,
 }: {
   file: StoredFile;
   lang: "ar" | "fr";
   selected: boolean;
   protectedFile: boolean;
   referenceHint?: string | undefined;
+  reportsMode?: boolean;
   onToggleSelect: () => void;
   onPreview: () => void;
   onDownload: () => void;
@@ -1004,6 +1179,8 @@ function FileCard({
   onRename: () => void;
   onMove: () => void;
   onInfo: () => void;
+  onToggleFavorite?: (() => void) | undefined;
+  onDelete?: (() => void) | undefined;
 }) {
   return (
     <div className="glass rounded-2xl p-4 pt-10 flex flex-col items-center text-center gap-2 hover:-translate-y-0.5 hover:shadow-lg transition-all duration-200 group relative">
@@ -1028,9 +1205,27 @@ function FileCard({
             {t(lang, "locked")}
           </span>
         )}
+        {reportsMode && onToggleFavorite && (
+          <button
+            type="button"
+            onClick={onToggleFavorite}
+            aria-label={t(lang, file.favorite ? "removeFavorite" : "addFavorite")}
+            aria-pressed={file.favorite}
+            title={t(lang, file.favorite ? "removeFavorite" : "addFavorite")}
+            className="p-1.5 rounded-lg hover:bg-surface-200/70 dark:hover:bg-surface-700/70"
+          >
+            <Star
+              size={15}
+              className={file.favorite ? "fill-amber-400 text-amber-400" : "text-surface-400"}
+            />
+          </button>
+        )}
         <FileActions
           lang={lang}
           protectedFile={protectedFile}
+          reportsMode={reportsMode}
+          isFavorite={file.favorite}
+          openLabel={reportsMode ? t(lang, externalOpenLabelKey(file)) : undefined}
           onPreview={onPreview}
           onDownload={onDownload}
           onOpenExternal={onOpenExternal}
@@ -1038,6 +1233,8 @@ function FileCard({
           onRename={onRename}
           onMove={onMove}
           onInfo={onInfo}
+          onToggleFavorite={onToggleFavorite}
+          onDelete={onDelete}
         />
       </div>
       <button type="button" onClick={onPreview} className="flex flex-col items-center gap-2 w-full">
@@ -1049,6 +1246,16 @@ function FileCard({
         </span>
         <span className="text-[10px] text-surface-400">{formatBytes(file.size)}</span>
       </button>
+      {reportsMode && (
+        <button
+          type="button"
+          onClick={onOpenExternal}
+          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-accent-500/15 hover:bg-accent-500/25 text-accent-600 dark:text-accent-400 text-[11px] font-medium border border-accent-500/30 transition-colors"
+        >
+          <ExternalLink size={12} />
+          {t(lang, externalOpenLabelKey(file))}
+        </button>
+      )}
     </div>
   );
 }
@@ -1056,6 +1263,9 @@ function FileCard({
 function FileActions({
   lang,
   protectedFile,
+  reportsMode = false,
+  isFavorite = false,
+  openLabel,
   onPreview,
   onDownload,
   onOpenExternal,
@@ -1063,9 +1273,14 @@ function FileActions({
   onRename,
   onMove,
   onInfo,
+  onToggleFavorite,
+  onDelete,
 }: {
   lang: "ar" | "fr";
   protectedFile: boolean;
+  reportsMode?: boolean;
+  isFavorite?: boolean;
+  openLabel?: string | undefined;
   onPreview: () => void;
   onDownload: () => void;
   onOpenExternal: () => void;
@@ -1073,6 +1288,8 @@ function FileActions({
   onRename: () => void;
   onMove: () => void;
   onInfo: () => void;
+  onToggleFavorite?: (() => void) | undefined;
+  onDelete?: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -1103,7 +1320,7 @@ function FileActions({
         />
         <ActionItem
           icon={ExternalLink}
-          label={t(lang, "openExternal")}
+          label={openLabel ?? t(lang, "openExternal")}
           onClick={() => {
             onOpenExternal();
             setOpen(false);
@@ -1117,14 +1334,26 @@ function FileActions({
             setOpen(false);
           }}
         />
-        <ActionItem
-          icon={RefreshCw}
-          label={t(lang, "updateFromEdited")}
-          onClick={() => {
-            onReplaceEdited();
-            setOpen(false);
-          }}
-        />
+        {reportsMode && onToggleFavorite && (
+          <ActionItem
+            icon={Star}
+            label={t(lang, isFavorite ? "removeFavorite" : "addFavorite")}
+            onClick={() => {
+              onToggleFavorite();
+              setOpen(false);
+            }}
+          />
+        )}
+        {!reportsMode && (
+          <ActionItem
+            icon={RefreshCw}
+            label={t(lang, "updateFromEdited")}
+            onClick={() => {
+              onReplaceEdited();
+              setOpen(false);
+            }}
+          />
+        )}
         <ActionItem
           icon={Pencil}
           label={t(lang, "rename")}
@@ -1151,6 +1380,18 @@ function FileActions({
             setOpen(false);
           }}
         />
+        {reportsMode && onDelete && (
+          <ActionItem
+            icon={Trash2}
+            label={t(lang, "delete")}
+            disabled={protectedFile}
+            danger
+            onClick={() => {
+              onDelete();
+              setOpen(false);
+            }}
+          />
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -1161,11 +1402,13 @@ function ActionItem({
   label,
   onClick,
   disabled,
+  danger = false,
 }: {
   icon: React.ElementType;
   label: string;
   onClick: () => void;
   disabled?: boolean;
+  danger?: boolean;
 }) {
   return (
     <DropdownMenuItem
@@ -1173,7 +1416,11 @@ function ActionItem({
       onSelect={() => {
         if (!disabled) onClick();
       }}
-      className="w-full gap-2.5 px-3.5 py-2 text-sm transition-colors cursor-pointer rounded-none [&>svg]:size-[15px] hover:bg-surface-100 dark:hover:bg-surface-800 focus:bg-surface-100 dark:focus:bg-surface-800"
+      className={`w-full gap-2.5 px-3.5 py-2 text-sm transition-colors cursor-pointer rounded-none [&>svg]:size-[15px] ${
+        danger
+          ? "text-red-500 hover:bg-red-500/10 focus:bg-red-500/10 focus:text-red-500"
+          : "hover:bg-surface-100 dark:hover:bg-surface-800 focus:bg-surface-100 dark:focus:bg-surface-800"
+      }`}
     >
       <Icon size={15} />
       {label}
