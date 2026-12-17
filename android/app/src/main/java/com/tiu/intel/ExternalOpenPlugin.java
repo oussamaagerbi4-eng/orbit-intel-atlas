@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Base64;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -23,14 +25,51 @@ import java.util.UUID;
 @CapacitorPlugin(name = "ExternalOpen")
 public class ExternalOpenPlugin extends Plugin {
 
-    private static final long STALE_EXPORT_MS = 24L * 60L * 60L * 1000L;
-    private static final java.util.Set<String> BLOCKED_EXTENSIONS = new java.util.HashSet<>(
+    // Temporary exported copies expire after 15 minutes. They are never
+    // deleted immediately when the app closes, because an external
+    // application may still be using the file; expired copies are removed
+    // on schedule and at the next app startup (see load() below).
+    private static final long STALE_EXPORT_MS = 15L * 60L * 1000L;
+    // Allowlist of safe types that may be handed to an external application.
+    // Everything else (including executables, archives and extensionless
+    // files) is refused. Macro-enabled Office formats, HTML and SVG are
+    // blocked explicitly as defense in depth, even though the allowlist
+    // excludes them.
+    private static final java.util.Set<String> ALLOWED_EXTENSIONS = new java.util.HashSet<>(
         java.util.Arrays.asList(
-            "apk", "app", "bat", "cmd", "com", "cpl", "deb", "dmg", "exe", "hta", "jar",
-            "js", "jse", "lnk", "msi", "pkg", "ps1", "reg", "rpm", "scr", "sh", "vbe",
-            "vbs", "wsf", "wsh"
+            "pdf", "doc", "docx", "rtf", "odt", "xls", "xlsx", "csv", "ppt",
+            "pptx", "txt", "md", "jpg", "jpeg", "png", "gif", "webp", "kml", "kmz"
         )
     );
+    private static final java.util.Set<String> BLOCKED_EXTENSIONS = new java.util.HashSet<>(
+        java.util.Arrays.asList("docm", "xlsm", "pptm", "htm", "html", "svg")
+    );
+
+    private final Handler cleanupHandler = new Handler(Looper.getMainLooper());
+    private final Runnable scheduledCleanup = new Runnable() {
+        @Override
+        public void run() {
+            cleanupExpiredExports();
+            cleanupHandler.postDelayed(this, STALE_EXPORT_MS);
+        }
+    };
+
+    @Override
+    public void load() {
+        super.load();
+        // App startup: drop copies that expired while the app was closed,
+        // then keep cleaning up expired copies on schedule.
+        cleanupExpiredExports();
+        cleanupHandler.postDelayed(scheduledCleanup, STALE_EXPORT_MS);
+    }
+
+    private void cleanupExpiredExports() {
+        Context context = getContext();
+        if (context == null) {
+            return;
+        }
+        cleanupStaleExports(new File(context.getCacheDir(), "external-open"));
+    }
     private static final java.util.Set<String> PREFERRED_PACKAGES = new java.util.HashSet<>(
         java.util.Arrays.asList(
             "com.microsoft.office.word",
@@ -49,7 +88,7 @@ public class ExternalOpenPlugin extends Plugin {
             call.resolve(status("failed"));
             return;
         }
-        if (isBlockedFilename(filename)) {
+        if (!isAllowedFilename(filename)) {
             call.resolve(status("unsupported"));
             return;
         }
@@ -199,13 +238,14 @@ public class ExternalOpenPlugin extends Plugin {
         return null;
     }
 
-    private boolean isBlockedFilename(String raw) {
+    private boolean isAllowedFilename(String raw) {
         String base = safeFilename(raw);
         int dot = base.lastIndexOf('.');
         if (dot < 0 || dot == base.length() - 1) {
             return false;
         }
-        return BLOCKED_EXTENSIONS.contains(base.substring(dot + 1).toLowerCase(java.util.Locale.ROOT));
+        String ext = base.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        return !BLOCKED_EXTENSIONS.contains(ext) && ALLOWED_EXTENSIONS.contains(ext);
     }
 
     private String safeFilename(String raw) {

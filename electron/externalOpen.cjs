@@ -2,40 +2,43 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const EXPORT_DIR_NAME = "tiu-external-open";
-const STALE_EXPORT_MS = 24 * 60 * 60 * 1000;
-const BLOCKED_EXTENSIONS = new Set([
-  "apk",
-  "app",
-  "bat",
-  "cmd",
-  "com",
-  "cpl",
-  "deb",
-  "dmg",
-  "exe",
-  "hta",
-  "jar",
-  "js",
-  "jse",
-  "lnk",
-  "msi",
-  "pkg",
-  "ps1",
-  "reg",
-  "rpm",
-  "scr",
-  "sh",
-  "vbe",
-  "vbs",
-  "wsf",
-  "wsh",
+// Temporary exported copies are only needed while the external app reads
+// them. They expire after 15 minutes; they are never deleted immediately on
+// close because the external application may still be using the file.
+const STALE_EXPORT_MS = 15 * 60 * 1000;
+// Allowlist of safe types that may be handed to an external application.
+// Everything else (including executables, archives and extensionless files)
+// is refused. Macro-enabled Office formats, HTML and SVG are blocked
+// explicitly as defense in depth, even though the allowlist excludes them.
+const ALLOWED_EXTENSIONS = new Set([
+  "pdf",
+  "doc",
+  "docx",
+  "rtf",
+  "odt",
+  "xls",
+  "xlsx",
+  "csv",
+  "ppt",
+  "pptx",
+  "txt",
+  "md",
+  "jpg",
+  "jpeg",
+  "png",
+  "gif",
+  "webp",
+  "kml",
+  "kmz",
 ]);
+const BLOCKED_EXTENSIONS = new Set(["docm", "xlsm", "pptm", "htm", "html", "svg"]);
 
 function isBlockedExportName(filename) {
   const base = safeExportName(filename);
   const dot = base.lastIndexOf(".");
-  if (dot < 0 || dot === base.length - 1) return false;
-  return BLOCKED_EXTENSIONS.has(base.slice(dot + 1).toLowerCase());
+  if (dot < 0 || dot === base.length - 1) return true;
+  const ext = base.slice(dot + 1).toLowerCase();
+  return BLOCKED_EXTENSIONS.has(ext) || !ALLOWED_EXTENSIONS.has(ext);
 }
 
 /**
@@ -133,6 +136,8 @@ async function openExternalFile({ tempRoot, filename, base64, openPath, now = Da
 }
 
 module.exports = {
+  ALLOWED_EXTENSIONS,
+  BLOCKED_EXTENSIONS,
   EXPORT_DIR_NAME,
   STALE_EXPORT_MS,
   cleanupStaleExports,

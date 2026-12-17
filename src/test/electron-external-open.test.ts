@@ -5,19 +5,31 @@ import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
-const { EXPORT_DIR_NAME, cleanupStaleExports, openExternalFile, safeExportName } =
-  require("../../electron/externalOpen.cjs") as {
-    EXPORT_DIR_NAME: string;
-    cleanupStaleExports: (root: string, now?: number) => Promise<void>;
-    openExternalFile: (options: {
-      tempRoot: string;
-      filename: string;
-      base64: string;
-      openPath: (filePath: string) => Promise<string> | string;
-      now?: number;
-    }) => Promise<{ status: string }>;
-    safeExportName: (filename: string) => string;
-  };
+const {
+  ALLOWED_EXTENSIONS,
+  BLOCKED_EXTENSIONS,
+  EXPORT_DIR_NAME,
+  STALE_EXPORT_MS,
+  cleanupStaleExports,
+  isBlockedExportName,
+  openExternalFile,
+  safeExportName,
+} = require("../../electron/externalOpen.cjs") as {
+  ALLOWED_EXTENSIONS: Set<string>;
+  BLOCKED_EXTENSIONS: Set<string>;
+  EXPORT_DIR_NAME: string;
+  STALE_EXPORT_MS: number;
+  cleanupStaleExports: (root: string, now?: number) => Promise<void>;
+  isBlockedExportName: (filename: string) => boolean;
+  openExternalFile: (options: {
+    tempRoot: string;
+    filename: string;
+    base64: string;
+    openPath: (filePath: string) => Promise<string> | string;
+    now?: number;
+  }) => Promise<{ status: string }>;
+  safeExportName: (filename: string) => string;
+};
 
 let tempRoot = "";
 
@@ -108,6 +120,92 @@ describe("Electron external open temp export", () => {
         openPath: async () => "",
       }),
     ).resolves.toEqual({ status: "failed" });
+  });
+
+  it("allowlist: every safe type opens, everything else is refused before export", async () => {
+    const allowed = [
+      "pdf",
+      "doc",
+      "docx",
+      "rtf",
+      "odt",
+      "xls",
+      "xlsx",
+      "csv",
+      "ppt",
+      "pptx",
+      "txt",
+      "md",
+      "jpg",
+      "jpeg",
+      "png",
+      "gif",
+      "webp",
+      "kml",
+      "kmz",
+    ];
+    expect([...ALLOWED_EXTENSIONS].sort()).toEqual([...allowed].sort());
+
+    for (const ext of allowed) {
+      const openPath = vi.fn(async () => "");
+      const result = await openExternalFile({
+        tempRoot,
+        filename: `file.${ext}`,
+        base64: Buffer.from("bytes").toString("base64"),
+        openPath,
+      });
+      expect(result, ext).toEqual({ status: "opened" });
+      expect(openPath, ext).toHaveBeenCalledTimes(1);
+      expect(isBlockedExportName(`file.${ext.toUpperCase()}`), ext).toBe(false);
+    }
+
+    const blocked = ["docm", "xlsm", "pptm", "html", "htm", "svg", "exe", "apk", "zip", "js", "sh"];
+    expect([...BLOCKED_EXTENSIONS].sort()).toEqual(
+      ["docm", "htm", "html", "pptm", "svg", "xlsm"].sort(),
+    );
+    for (const ext of blocked) {
+      const openPath = vi.fn(async () => "");
+      const result = await openExternalFile({
+        tempRoot,
+        filename: `file.${ext}`,
+        base64: Buffer.from("bytes").toString("base64"),
+        openPath,
+      });
+      expect(result, ext).toEqual({ status: "unsupported" });
+      expect(openPath, ext).not.toHaveBeenCalled();
+      expect(isBlockedExportName(`file.${ext}`), ext).toBe(true);
+    }
+
+    // No extension / dangling dot / double extension tricks are refused too.
+    expect(isBlockedExportName("file")).toBe(true);
+    expect(isBlockedExportName("file.")).toBe(true);
+    expect(isBlockedExportName("file.pdf.exe")).toBe(true);
+    expect(isBlockedExportName("file.exe.pdf")).toBe(false);
+  });
+
+  it("retention is 15 minutes: expired copies are cleaned, fresh ones kept", async () => {
+    expect(STALE_EXPORT_MS).toBe(15 * 60 * 1000);
+
+    const exportRoot = path.join(tempRoot, EXPORT_DIR_NAME);
+    const expired = path.join(exportRoot, "open-expired");
+    const fresh = path.join(exportRoot, "open-fresh");
+    await fs.promises.mkdir(expired, { recursive: true });
+    await fs.promises.mkdir(fresh, { recursive: true });
+    await fs.promises.writeFile(path.join(expired, "old.pdf"), "old");
+    await fs.promises.writeFile(path.join(fresh, "new.pdf"), "new");
+    // 16 minutes ago: expired under the 15-minute retention.
+    const expiredAt = new Date(Date.now() - 16 * 60 * 1000);
+    await fs.promises.utimes(path.join(expired, "old.pdf"), expiredAt, expiredAt);
+    await fs.promises.utimes(expired, expiredAt, expiredAt);
+    // 10 minutes ago: still inside retention (an external app may be using it).
+    const freshAt = new Date(Date.now() - 10 * 60 * 1000);
+    await fs.promises.utimes(path.join(fresh, "new.pdf"), freshAt, freshAt);
+    await fs.promises.utimes(fresh, freshAt, freshAt);
+
+    await cleanupStaleExports(exportRoot, Date.now());
+
+    expect(fs.existsSync(expired)).toBe(false);
+    expect(fs.existsSync(fresh)).toBe(true);
   });
 
   it("cleans only stale exports inside its dedicated folder", async () => {
