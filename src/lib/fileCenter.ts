@@ -295,3 +295,88 @@ export function centerFolderAncestors(folders: Folder[], targetId: string | null
   }
   return chain;
 }
+
+export type CenterFolderNameError = "empty" | "invalid" | "duplicate";
+
+/**
+ * Validates a center-folder name for create/rename: non-empty, no invalid
+ * characters (same rules as file names), and unique among sibling center
+ * folders under the same parent (compared case-insensitively, trimmed).
+ */
+export function centerFolderNameError(
+  name: string,
+  folders: Folder[],
+  parentId: string | null,
+  excludeFolderId?: string,
+): CenterFolderNameError | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "empty";
+  if (fileNameError(trimmed)) return "invalid";
+  const wanted = trimmed.toLowerCase();
+  const duplicate = folders.some(
+    (f) =>
+      f.scope === "center" &&
+      f.id !== excludeFolderId &&
+      (f.parentId ?? null) === parentId &&
+      f.name.trim().toLowerCase() === wanted,
+  );
+  return duplicate ? "duplicate" : null;
+}
+
+export interface CenterFolderDeletePlan {
+  folderId: string;
+  /** Destination for moved items: the deleted folder's parent, or root. */
+  destinationId: string | null;
+  /** User-visible files stored directly in the deleted folder. */
+  directFileIds: string[];
+  /** Center folders stored directly under the deleted folder. */
+  directSubfolderIds: string[];
+  /** Items that will be moved (direct files + direct subfolders). */
+  movedCount: number;
+}
+
+/**
+ * Plans a metadata-only center-folder deletion: the folder record is
+ * removed, its direct files and direct subfolders move to its parent (or
+ * root), and no file content/hash/blob is ever touched. Files inside
+ * subfolders stay in those subfolders.
+ */
+export function centerFolderDeletePlan(
+  folders: Folder[],
+  files: StoredFile[],
+  folderId: string,
+): CenterFolderDeletePlan | null {
+  const center = folders.filter((f) => f.scope === "center");
+  const folder = center.find((f) => f.id === folderId);
+  if (!folder) return null;
+  const wantedParent = folder.parentId ?? null;
+  const destinationId =
+    wantedParent && center.some((f) => f.id === wantedParent) ? wantedParent : null;
+  const directFileIds = files
+    .filter((f) => isFileCenterFile(f) && (f.centerFolderId ?? null) === folderId)
+    .map((f) => f.id);
+  const directSubfolderIds = center.filter((f) => f.parentId === folderId).map((f) => f.id);
+  return {
+    folderId,
+    destinationId,
+    directFileIds,
+    directSubfolderIds,
+    movedCount: directFileIds.length + directSubfolderIds.length,
+  };
+}
+
+/**
+ * Removes only the target folder record: direct subfolders are reparented
+ * to the deleted folder's parent (or root). Files are handled separately
+ * via applyCenterFolderMove; nothing else changes.
+ */
+export function applyCenterFolderRemoval(folders: Folder[], folderId: string): Folder[] {
+  const folder = folders.find((f) => f.scope === "center" && f.id === folderId);
+  if (!folder) return folders;
+  const destination = folder.parentId ?? null;
+  return folders
+    .filter((f) => f.id !== folderId)
+    .map((f) =>
+      f.scope === "center" && f.parentId === folderId ? { ...f, parentId: destination } : f,
+    );
+}

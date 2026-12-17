@@ -212,6 +212,33 @@ export interface GeoSettings {
   timeline?: TimelineSettings | undefined;
 }
 
+/**
+ * Pending File Center folder undo, persisted alongside app data so the undo
+ * action survives an app reload. File contents/hashes/blobs are never part
+ * of it: it carries only folder records and metadata snapshots.
+ */
+export interface PendingFileSnapshotEntry {
+  id: string;
+  name: string;
+  centerFolderId?: string | null | undefined;
+  updatedAt: number;
+}
+
+export type PendingCenterUndo =
+  | {
+      kind: 'folderRename';
+      folderId: string;
+      previousName: string;
+      labelKey: 'renamedUndo';
+    }
+  | {
+      kind: 'folderDelete';
+      folder: Folder;
+      snapshot: PendingFileSnapshotEntry[];
+      subfolderParents: Array<{ id: string; parentId: string | null }>;
+      labelKey: 'folderDeletedUndo';
+    };
+
 export interface AppData {
   folders: Folder[];
   activity: ActivityEntry[];
@@ -227,6 +254,8 @@ export interface AppData {
   weatherThresholds?: WeatherThresholds;
   /** Optional/additive: older records without it load default report settings. */
   mapReportSettings?: MapReportSettings;
+  /** Optional/additive: pending folder undo; older records have none. */
+  pendingCenterUndo?: PendingCenterUndo | null;
   language: 'ar' | 'fr';
   theme: 'dark' | 'light';
 }
@@ -354,6 +383,89 @@ function sanitizeBookmark(b: MapBookmark): MapBookmark {
   return out;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+type LooseRecord = {
+  kind?: unknown;
+  folderId?: unknown;
+  previousName?: unknown;
+  folder?: unknown;
+  snapshot?: unknown;
+  subfolderParents?: unknown;
+  id?: unknown;
+  name?: unknown;
+  parentId?: unknown;
+  scope?: unknown;
+  createdAt?: unknown;
+  centerFolderId?: unknown;
+  updatedAt?: unknown;
+};
+
+function sanitizePendingCenterUndo(value: unknown): PendingCenterUndo | null {
+  if (!isRecord(value)) return null;
+  const v = value as LooseRecord;
+  if (v.kind === 'folderRename') {
+    if (typeof v.folderId === 'string' && v.folderId && typeof v.previousName === 'string') {
+      return {
+        kind: 'folderRename',
+        folderId: v.folderId,
+        previousName: v.previousName,
+        labelKey: 'renamedUndo',
+      };
+    }
+    return null;
+  }
+  if (v.kind === 'folderDelete') {
+    const f = isRecord(v.folder) ? (v.folder as LooseRecord) : null;
+    const folderOk =
+      f !== null &&
+      typeof f.id === 'string' &&
+      f.id !== '' &&
+      typeof f.name === 'string' &&
+      (typeof f.parentId === 'string' || f.parentId === null) &&
+      f.scope === 'center' &&
+      typeof f.createdAt === 'number';
+    const snapshotOk =
+      Array.isArray(v.snapshot) &&
+      v.snapshot.every((s) => {
+        if (!isRecord(s)) return false;
+        const e = s as LooseRecord;
+        return (
+          typeof e.id === 'string' &&
+          typeof e.name === 'string' &&
+          (typeof e.centerFolderId === 'string' ||
+            e.centerFolderId === null ||
+            e.centerFolderId === undefined) &&
+          typeof e.updatedAt === 'number'
+        );
+      });
+    const parentsOk =
+      Array.isArray(v.subfolderParents) &&
+      v.subfolderParents.every((s) => {
+        if (!isRecord(s)) return false;
+        const e = s as LooseRecord;
+        return (
+          typeof e.id === 'string' && (typeof e.parentId === 'string' || e.parentId === null)
+        );
+      });
+    if (folderOk && snapshotOk && parentsOk) {
+      return {
+        kind: 'folderDelete',
+        folder: v.folder as Folder,
+        snapshot: v.snapshot as PendingFileSnapshotEntry[],
+        subfolderParents: v.subfolderParents as Array<{
+          id: string;
+          parentId: string | null;
+        }>,
+        labelKey: 'folderDeletedUndo',
+      };
+    }
+  }
+  return null;
+}
+
 export async function loadAppData(): Promise<AppData> {
   const stored = await getData<Partial<AppData>>(APP_KEY);
   return {
@@ -384,6 +496,8 @@ export async function loadAppData(): Promise<AppData> {
     weatherThresholds: sanitizeThresholds(stored?.weatherThresholds),
     // Map report settings are additive and self-validating per field.
     mapReportSettings: sanitizeMapReportSettings(stored?.mapReportSettings),
+    // Pending folder undo is additive: malformed/absent values drop to null.
+    pendingCenterUndo: sanitizePendingCenterUndo(stored?.pendingCenterUndo),
   };
 }
 

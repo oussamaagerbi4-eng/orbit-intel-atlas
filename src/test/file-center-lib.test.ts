@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_GEO_SETTINGS, type AppData, type Folder } from "@/lib/dataStore";
 import {
   applyCenterFolderMove,
+  applyCenterFolderRemoval,
   applyFileFavorite,
   applyFileRename,
   categoryOfFile,
   centerFolderAncestors,
+  centerFolderDeletePlan,
+  centerFolderNameError,
   centerFolderOptions,
   fileNameError,
   fileReferences,
@@ -322,5 +325,63 @@ describe("reference protection and safe metadata operations", () => {
       "cf_g",
     ]);
     expect(centerFolderAncestors(folders, null)).toEqual([]);
+  });
+});
+
+describe("center folder rename validation and metadata-only deletion", () => {
+  const folders: Folder[] = [
+    folder("cf_a", "Alpha", "center"),
+    folder("cf_b", "Beta", "center"),
+    folder("cf_a1", "Child", "center", "cf_a"),
+    folder("ws", "Alpha", "workspace"),
+  ];
+
+  it("rejects empty, invalid and sibling-duplicate names; allows own name and other parents", () => {
+    expect(centerFolderNameError("", folders, null)).toBe("empty");
+    expect(centerFolderNameError("   ", folders, null)).toBe("empty");
+    expect(centerFolderNameError("a/b", folders, null)).toBe("invalid");
+    expect(centerFolderNameError("beta", folders, null)).toBe("duplicate");
+    expect(centerFolderNameError(" Beta ", folders, null)).toBe("duplicate");
+    // Own current name is fine (excluded), as is the same name under another parent.
+    expect(centerFolderNameError("Alpha", folders, null, "cf_a")).toBeNull();
+    expect(centerFolderNameError("Alpha", folders, "cf_a")).toBeNull();
+    expect(centerFolderNameError("Gamma", folders, null)).toBeNull();
+  });
+
+  it("plans deletion: direct files/subfolders move to parent or root, nested files stay", () => {
+    const files = [
+      makeFile("f1", "one.docx", { centerFolderId: "cf_a" }),
+      makeFile("f2", "two.pdf", { centerFolderId: "cf_a1" }),
+      makeFile("f3", "three.png", { centerFolderId: "cf_a" }),
+      makeFile("f4", "hidden.jpg", { centerFolderId: "cf_a", markerOwned: true }),
+    ];
+    const plan = centerFolderDeletePlan(folders, files, "cf_a")!;
+    expect(plan.destinationId).toBeNull();
+    expect(plan.directFileIds).toEqual(["f1", "f3"]);
+    expect(plan.directSubfolderIds).toEqual(["cf_a1"]);
+    expect(plan.movedCount).toBe(3);
+
+    const childPlan = centerFolderDeletePlan(folders, files, "cf_a1")!;
+    expect(childPlan.destinationId).toBe("cf_a");
+    expect(childPlan.movedCount).toBe(1);
+
+    expect(centerFolderDeletePlan(folders, files, "missing")).toBeNull();
+    expect(centerFolderDeletePlan(folders, files, "ws")).toBeNull();
+  });
+
+  it("removal drops only the folder record and reparents direct subfolders", () => {
+    const next = applyCenterFolderRemoval(folders, "cf_a");
+    expect(next.map((f) => f.id)).toEqual(["cf_b", "cf_a1", "ws"]);
+    expect(next.find((f) => f.id === "cf_a1")?.parentId).toBeNull();
+    // Workspace folders and unknown ids are untouched.
+    expect(next.find((f) => f.id === "ws")).toEqual(folders[3]);
+    expect(applyCenterFolderRemoval(folders, "missing")).toBe(folders);
+    // Moving the planned files is metadata-only: hash/size/name preserved.
+    const files = [makeFile("f1", "one.docx", { centerFolderId: "cf_a", updatedAt: 1 })];
+    const moved = applyCenterFolderMove(files, ["f1"], null, 99)[0]!;
+    expect(moved.centerFolderId).toBeNull();
+    expect(moved.hash).toBe(files[0]!.hash);
+    expect(moved.size).toBe(files[0]!.size);
+    expect(moved.name).toBe("one.docx");
   });
 });

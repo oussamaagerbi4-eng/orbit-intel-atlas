@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Upload,
   FolderPlus,
@@ -30,10 +30,13 @@ import { useApp } from "@/context/AppContext";
 import { t, type TranslationKey } from "@/lib/i18n";
 import {
   applyCenterFolderMove,
+  applyCenterFolderRemoval,
   applyFileFavorite,
   applyFileRename,
   categoryOfFile,
   centerFolderAncestors,
+  centerFolderDeletePlan,
+  centerFolderNameError,
   centerFolderOptions,
   fileNameError,
   fileReferences,
@@ -174,10 +177,41 @@ export function FileCenterPage({
     file: StoredFile;
     status: ExternalOpenStatus;
   } | null>(null);
-  const [undo, setUndo] = useState<{
-    snapshot: FileSnapshotEntry[];
-    labelKey: TranslationKey;
-  } | null>(null);
+  const [undo, setUndo] = useState<
+    | { kind: "files"; snapshot: FileSnapshotEntry[]; labelKey: TranslationKey }
+    | { kind: "folderRename"; folderId: string; previousName: string; labelKey: TranslationKey }
+    | {
+        kind: "folderDelete";
+        folder: FolderType;
+        snapshot: FileSnapshotEntry[];
+        subfolderParents: Array<{ id: string; parentId: string | null }>;
+        labelKey: TranslationKey;
+      }
+    | null
+  >(() => {
+    // Restore a persisted folder undo (rename/delete) after a reload.
+    const pending = data.pendingCenterUndo;
+    if (!pending) return null;
+    return pending.kind === "folderRename"
+      ? { ...pending }
+      : { ...pending, snapshot: pending.snapshot as FileSnapshotEntry[] };
+  });
+  // Restore a persisted folder undo when app data finishes loading (or when
+  // it appears) and no session undo is currently showing.
+  const pendingCenterUndo = data.pendingCenterUndo;
+  useEffect(() => {
+    if (undo || !pendingCenterUndo) return;
+    setUndo(
+      pendingCenterUndo.kind === "folderRename"
+        ? { ...pendingCenterUndo }
+        : { ...pendingCenterUndo, snapshot: pendingCenterUndo.snapshot as FileSnapshotEntry[] },
+    );
+  }, [undo, pendingCenterUndo]);
+  const [folderRenameTarget, setFolderRenameTarget] = useState<FolderType | null>(null);
+  const [folderRenameValue, setFolderRenameValue] = useState("");
+  const [folderRenameError, setFolderRenameError] = useState<string | null>(null);
+  const [folderDeleteTarget, setFolderDeleteTarget] = useState<FolderType | null>(null);
+  const [folderDeleting, setFolderDeleting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
   const replaceTargetRef = useRef<StoredFile | null>(null);
@@ -310,6 +344,147 @@ export function FileCenterPage({
     setNewFolderOpen(false);
   }
 
+  function openFolderRename(folder: FolderType) {
+    setFolderRenameTarget(folder);
+    setFolderRenameValue(folder.name);
+    setFolderRenameError(null);
+  }
+
+  async function handleFolderRename() {
+    const target = folderRenameTarget
+      ? (centerFolders.find((f) => f.id === folderRenameTarget.id) ?? null)
+      : null;
+    if (!target) return;
+    const error = centerFolderNameError(
+      folderRenameValue,
+      data.folders,
+      target.parentId ?? null,
+      target.id,
+    );
+    if (error === "duplicate") {
+      setFolderRenameError(t(lang, "folderNameDuplicate"));
+      return;
+    }
+    if (error) {
+      setFolderRenameError(t(lang, "invalidFolderName"));
+      return;
+    }
+    const trimmed = folderRenameValue.trim();
+    if (trimmed === target.name) {
+      setFolderRenameTarget(null);
+      setFolderRenameError(null);
+      return;
+    }
+    const previousName = target.name;
+    const saved = await mutate((d) => ({
+      ...d,
+      folders: d.folders.map((f) => (f.id === target.id ? { ...f, name: trimmed } : f)),
+      pendingCenterUndo: {
+        kind: "folderRename",
+        folderId: target.id,
+        previousName,
+        labelKey: "renamedUndo",
+      },
+    }));
+    if (!saved) {
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
+    setUndo({ kind: "folderRename", folderId: target.id, previousName, labelKey: "renamedUndo" });
+    void logActivity("rename", previousName, t(lang, "folderRenamed"));
+    showToast(t(lang, "folderRenamed"));
+    setFolderRenameTarget(null);
+    setFolderRenameError(null);
+  }
+
+  function folderHasProtectedDirectFiles(folderIdToCheck: string): boolean {
+    return files.some(
+      (f) =>
+        !f.markerOwned &&
+        (f.centerFolderId ?? null) === folderIdToCheck &&
+        protectionById.has(f.id),
+    );
+  }
+
+  function openDeleteFolder(folder: FolderType) {
+    // Linked (protected) files are never moved by folder deletion.
+    if (folderHasProtectedDirectFiles(folder.id)) {
+      showToast(t(lang, "deleteProtected"));
+      return;
+    }
+    setFolderDeleteTarget(folder);
+  }
+
+  async function handleDeleteFolder() {
+    if (!folderDeleteTarget || folderDeleting) return;
+    const target = centerFolders.find((f) => f.id === folderDeleteTarget.id);
+    if (!target) {
+      setFolderDeleteTarget(null);
+      return;
+    }
+    if (folderHasProtectedDirectFiles(target.id)) {
+      setFolderDeleteTarget(null);
+      showToast(t(lang, "deleteProtected"));
+      return;
+    }
+    const plan = centerFolderDeletePlan(data.folders, files, target.id);
+    if (!plan) {
+      setFolderDeleteTarget(null);
+      return;
+    }
+    const subfolderParents = plan.directSubfolderIds.flatMap((id) => {
+      const sub = centerFolders.find((f) => f.id === id);
+      return sub ? [{ id, parentId: sub.parentId ?? null }] : [];
+    });
+    const snapshot = snapshotFiles(files, plan.directFileIds);
+    setFolderDeleting(true);
+    try {
+      // 1) Move the folder's direct files to the parent/root first and only
+      // proceed when that metadata write is confirmed. No file record or
+      // blob is ever deleted here.
+      if (plan.directFileIds.length > 0) {
+        const nextFiles = applyCenterFolderMove(files, plan.directFileIds, plan.destinationId);
+        const filesSaved = await setFiles(() => nextFiles);
+        if (!filesSaved) {
+          showToast(t(lang, "saveFailed"));
+          return;
+        }
+      }
+      // 2) Remove only the folder record and reparent its direct
+      // subfolders in the same write. If this save fails, the (now empty)
+      // folder still exists with its items safely moved out.
+      const saved = await mutate((d) => ({
+        ...d,
+        folders: applyCenterFolderRemoval(d.folders, target.id),
+        pendingCenterUndo: {
+          kind: "folderDelete",
+          folder: target,
+          snapshot,
+          subfolderParents,
+          labelKey: "folderDeletedUndo",
+        },
+      }));
+      if (!saved) {
+        showToast(t(lang, "saveFailed"));
+        return;
+      }
+      setUndo({
+        kind: "folderDelete",
+        folder: target,
+        snapshot,
+        subfolderParents,
+        labelKey: "folderDeletedUndo",
+      });
+      void logActivity("delete", target.name, t(lang, "folderDeleted"));
+      showToast(t(lang, "folderDeleted"));
+    } catch {
+      showToast(t(lang, "saveFailed"));
+    } finally {
+      setFolderDeleting(false);
+      setFolderDeleteTarget(null);
+    }
+  }
+
   function openRename(file: StoredFile) {
     if (protectionById.has(file.id)) return;
     setRenameTarget(file);
@@ -333,7 +508,7 @@ export function FileCenterPage({
     const next = applyFileRename(files, renameTarget.id, trimmed);
     const saved = await setFiles(() => next);
     if (!saved) return;
-    setUndo({ snapshot, labelKey: "renamedUndo" });
+    setUndo({ kind: "files", snapshot, labelKey: "renamedUndo" });
     void logActivity("rename", renameTarget.name, t(lang, "fileRenamed"));
     showToast(t(lang, "fileRenamed"));
     setRenameTarget(null);
@@ -363,7 +538,7 @@ export function FileCenterPage({
     const next = applyCenterFolderMove(files, ids, destination);
     const saved = await setFiles(() => next);
     if (!saved) return;
-    setUndo({ snapshot, labelKey: "movedUndo" });
+    setUndo({ kind: "files", snapshot, labelKey: "movedUndo" });
     const first = files.find((f) => f.id === ids[0]);
     const detail = ids.length > 1 ? `${ids.length} ${t(lang, "files")}` : (first?.name ?? "");
     void logActivity("move", detail, t(lang, "fileMoved"));
@@ -377,8 +552,56 @@ export function FileCenterPage({
     });
   }
 
+  function dismissUndo() {
+    // A dismissed undo must not resurrect after a reload: clear the
+    // persisted snapshot first, then hide the bar.
+    if (!data.pendingCenterUndo) {
+      setUndo(null);
+      return;
+    }
+    void mutate((d) => ({ ...d, pendingCenterUndo: null })).then((saved) => {
+      if (saved) setUndo(null);
+    });
+  }
+
   async function handleUndo() {
     if (!undo) return;
+    if (undo.kind === "folderRename") {
+      const saved = await mutate((d) => ({
+        ...d,
+        folders: d.folders.map((f) =>
+          f.id === undo.folderId ? { ...f, name: undo.previousName } : f,
+        ),
+        pendingCenterUndo: null,
+      }));
+      if (!saved) return;
+      setUndo(null);
+      showToast(t(lang, "undoApplied"));
+      return;
+    }
+    if (undo.kind === "folderDelete") {
+      const filesSaved = await setFiles((prev) => restoreFileSnapshot(prev, undo.snapshot));
+      if (!filesSaved) return;
+      const previousParentById = new Map(undo.subfolderParents.map((s) => [s.id, s.parentId]));
+      const saved = await mutate((d) => {
+        const restored = d.folders.some((f) => f.id === undo.folder.id)
+          ? d.folders
+          : [...d.folders, undo.folder];
+        return {
+          ...d,
+          pendingCenterUndo: null,
+          folders: restored.map((f) =>
+            previousParentById.has(f.id)
+              ? { ...f, parentId: previousParentById.get(f.id) ?? null }
+              : f,
+          ),
+        };
+      });
+      if (!saved) return;
+      setUndo(null);
+      showToast(t(lang, "undoApplied"));
+      return;
+    }
     const next = restoreFileSnapshot(files, undo.snapshot);
     const saved = await setFiles(() => next);
     if (!saved) return;
@@ -687,7 +910,7 @@ export function FileCenterPage({
           </button>
           <button
             type="button"
-            onClick={() => setUndo(null)}
+            onClick={() => dismissUndo()}
             aria-label={t(lang, "close")}
             className="p-1.5 rounded-lg text-surface-400 hover:text-accent-500"
           >
@@ -751,15 +974,51 @@ export function FileCenterPage({
       {subFolders.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           {subFolders.map((f) => (
-            <button
+            <div
               key={f.id}
-              type="button"
-              onClick={() => navigateToFolder(f.id)}
-              className="glass rounded-xl p-4 flex items-center gap-3 hover:border-accent-500/40 transition-all group text-start"
+              className="glass rounded-xl flex items-center hover:border-accent-500/40 transition-all group"
             >
-              <Folder size={20} className="text-amber-400 shrink-0" />
-              <span className="text-sm font-medium truncate flex-1">{f.name}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => navigateToFolder(f.id)}
+                className="flex-1 min-w-0 p-4 flex items-center gap-3 text-start"
+              >
+                <Folder size={20} className="text-amber-400 shrink-0" />
+                <span className="text-sm font-medium truncate flex-1">{f.name}</span>
+              </button>
+              <div className="pe-2 shrink-0">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`${t(lang, "folderActions")}: ${f.name}`}
+                      className="p-1.5 rounded-lg hover:bg-surface-200 dark:hover:bg-surface-700"
+                    >
+                      <MoreVertical size={16} />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent
+                    align="end"
+                    side="bottom"
+                    sideOffset={4}
+                    collisionPadding={12}
+                    className="glass w-64 max-w-[calc(100vw-24px)] rounded-xl p-1.5 shadow-lg"
+                  >
+                    <ActionItem
+                      icon={Pencil}
+                      label={t(lang, "renameFolder")}
+                      onClick={() => openFolderRename(f)}
+                    />
+                    <ActionItem
+                      icon={Trash2}
+                      label={t(lang, "deleteFolder")}
+                      danger
+                      onClick={() => openDeleteFolder(f)}
+                    />
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </div>
+            </div>
           ))}
         </div>
       )}
@@ -989,6 +1248,76 @@ export function FileCenterPage({
           </button>
         </div>
       </Modal>
+
+      {/* Folder rename modal */}
+      <Modal
+        open={!!folderRenameTarget}
+        onClose={() => {
+          setFolderRenameTarget(null);
+          setFolderRenameError(null);
+        }}
+        title={t(lang, "renameFolder")}
+        width="max-w-sm"
+      >
+        <input
+          autoFocus
+          value={folderRenameValue}
+          onChange={(e) => {
+            setFolderRenameValue(e.target.value);
+            setFolderRenameError(null);
+          }}
+          aria-label={t(lang, "folderName")}
+          aria-invalid={!!folderRenameError}
+          className="w-full glass rounded-xl px-4 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
+          onKeyDown={(e) => e.key === "Enter" && void handleFolderRename()}
+        />
+        {folderRenameError && (
+          <p role="alert" className="mt-2 text-xs text-red-500">
+            {folderRenameError}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 mt-4">
+          <button
+            type="button"
+            onClick={() => {
+              setFolderRenameTarget(null);
+              setFolderRenameError(null);
+            }}
+            className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700"
+          >
+            {t(lang, "cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleFolderRename()}
+            className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white"
+          >
+            {t(lang, "save")}
+          </button>
+        </div>
+      </Modal>
+
+      {/* Folder delete confirmation (metadata-only: items move, nothing is deleted) */}
+      <ConfirmDialog
+        open={!!folderDeleteTarget}
+        title={t(lang, "deleteFolder")}
+        message={`${folderDeleteTarget?.name ?? ""} — ${t(lang, "deleteFolderConfirm")} ${t(
+          lang,
+          "deleteFolderMovedItems",
+        ).replace(
+          "{count}",
+          String(
+            folderDeleteTarget
+              ? (centerFolderDeletePlan(data.folders, files, folderDeleteTarget.id)?.movedCount ??
+                  0)
+              : 0,
+          ),
+        )}`}
+        onConfirm={() => void handleDeleteFolder()}
+        onCancel={() => {
+          if (!folderDeleting) setFolderDeleteTarget(null);
+        }}
+      />
 
       {/* Move modal */}
       <Modal
