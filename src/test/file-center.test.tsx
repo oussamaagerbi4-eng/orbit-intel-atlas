@@ -427,6 +427,191 @@ describe("File Center folder, import and safe organization", () => {
   });
 });
 
+describe("File Center folder rename and metadata-only delete", () => {
+  const parentFolder: Folder = {
+    id: "cf_parent",
+    name: "المجلد الأب",
+    parentId: null,
+    scope: "center",
+    createdAt: 1,
+  };
+  const siblingFolder: Folder = {
+    id: "cf_sib",
+    name: "المجلد الشقيق",
+    parentId: null,
+    scope: "center",
+    createdAt: 2,
+  };
+  const childFolder: Folder = {
+    id: "cf_child",
+    name: "المجلد الفرعي",
+    parentId: "cf_parent",
+    scope: "center",
+    createdAt: 3,
+  };
+  const grandFolder: Folder = {
+    id: "cf_grand",
+    name: "المجلد المتداخل",
+    parentId: "cf_child",
+    scope: "center",
+    createdAt: 4,
+  };
+  const protectedFolder: Folder = {
+    id: "cf_prot",
+    name: "مجلد محمي",
+    parentId: null,
+    scope: "center",
+    createdAt: 5,
+  };
+  const allFolders = [
+    parentFolder,
+    siblingFolder,
+    childFolder,
+    grandFolder,
+    protectedFolder,
+    workspaceFolder,
+  ];
+
+  function folderFiles(): StoredFile[] {
+    return [
+      ...baseFiles(),
+      makeFile("f_child_file", "داخل-الفرعي.docx", { centerFolderId: "cf_child", updatedAt: 700 }),
+      makeFile("f_grand_file", "داخل-المتداخل.pdf", { centerFolderId: "cf_grand", updatedAt: 800 }),
+      makeFile("f_protected_file", "محمي.xlsx", { centerFolderId: "cf_prot", updatedAt: 900 }),
+    ];
+  }
+
+  function folderData(): AppData {
+    return makeData({
+      folders: allFolders,
+      projects: [{ ...project, attachmentIds: ["f_protected_file"] }],
+    });
+  }
+
+  async function openFolderMenu(folderName: string) {
+    const tile = screen.getByText(folderName).closest(".glass")!;
+    const trigger = within(tile as HTMLElement).getByRole("button", {
+      name: `${t("ar", "folderActions")}: ${folderName}`,
+    });
+    fireEvent.keyDown(trigger, { key: "Enter" });
+    return screen.findByRole("menu");
+  }
+
+  it("renames a folder via its menu, rejects empty/duplicate names, and supports undo", async () => {
+    await renderCenter(folderData(), folderFiles());
+
+    const menu = await openFolderMenu("المجلد الشقيق");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: new RegExp(t("ar", "renameFolder")) }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: t("ar", "renameFolder") });
+    const input = within(dialog).getByLabelText(t("ar", "folderName"));
+    const save = within(dialog).getByRole("button", { name: t("ar", "save") });
+
+    fireEvent.change(input, { target: { value: "   " } });
+    fireEvent.click(save);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      t("ar", "invalidFolderName"),
+    );
+    expect(storeMocks.saveAppData).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "المجلد الأب" } });
+    fireEvent.click(save);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      t("ar", "folderNameDuplicate"),
+    );
+    expect(storeMocks.saveAppData).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "مجلد مُعاد التسمية" } });
+    fireEvent.click(save);
+    await waitFor(() =>
+      expect(lastSavedData().folders.find((f) => f.id === "cf_sib")?.name).toBe(
+        "مجلد مُعاد التسمية",
+      ),
+    );
+    expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "folderRenamed"));
+    // Metadata-only: no file records were rewritten for a folder rename.
+    expect(storeMocks.saveStoredFiles).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "undo") }));
+    await waitFor(() =>
+      expect(lastSavedData().folders.find((f) => f.id === "cf_sib")?.name).toBe("المجلد الشقيق"),
+    );
+    expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "undoApplied"));
+  });
+
+  it("deletes a folder record only: direct files/subfolders move to the parent, with count, confirmation and undo", async () => {
+    await renderCenter(folderData(), folderFiles());
+
+    fireEvent.click(screen.getByText("المجلد الأب"));
+    await screen.findByText("المجلد الفرعي");
+
+    const menu = await openFolderMenu("المجلد الفرعي");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: new RegExp(t("ar", "deleteFolder")) }),
+    );
+    const confirmDialog = await screen.findByRole("dialog", { name: t("ar", "deleteFolder") });
+    // 1 direct file + 1 direct subfolder will be moved; nothing is deleted.
+    expect(confirmDialog).toHaveTextContent(
+      t("ar", "deleteFolderMovedItems").replace("{count}", "2"),
+    );
+    expect(confirmDialog).toHaveTextContent(t("ar", "deleteFolderConfirm"));
+
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: t("ar", "cancel") }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: t("ar", "deleteFolder") })).toBeNull(),
+    );
+    expect(screen.getByText("المجلد الفرعي")).toBeTruthy();
+    expect(storeMocks.saveStoredFiles).not.toHaveBeenCalled();
+    expect(storeMocks.saveAppData).not.toHaveBeenCalled();
+
+    const menuAgain = await openFolderMenu("المجلد الفرعي");
+    fireEvent.click(
+      within(menuAgain).getByRole("menuitem", { name: new RegExp(t("ar", "deleteFolder")) }),
+    );
+    const confirmAgain = await screen.findByRole("dialog", { name: t("ar", "deleteFolder") });
+    fireEvent.click(within(confirmAgain).getByRole("button", { name: t("ar", "confirm") }));
+
+    await waitFor(() =>
+      expect(lastSavedData().folders.some((f) => f.id === "cf_child")).toBe(false),
+    );
+    expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "folderDeleted"));
+    const moved = lastSavedFiles().find((f) => f.id === "f_child_file")!;
+    expect(moved.centerFolderId).toBe("cf_parent");
+    // Content fields untouched by the move.
+    expect(moved.hash).toBe("hash-f_child_file");
+    expect(moved.name).toBe("داخل-الفرعي.docx");
+    expect(moved.size).toBe(1024);
+    // Direct subfolder reparented to the deleted folder's parent; its files stay inside it.
+    expect(lastSavedData().folders.find((f) => f.id === "cf_grand")?.parentId).toBe("cf_parent");
+    expect(lastSavedFiles().find((f) => f.id === "f_grand_file")?.centerFolderId).toBe("cf_grand");
+
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "undo") }));
+    await waitFor(() =>
+      expect(lastSavedData().folders.some((f) => f.id === "cf_child")).toBe(true),
+    );
+    expect(lastSavedData().folders.find((f) => f.id === "cf_grand")?.parentId).toBe("cf_child");
+    expect(lastSavedFiles().find((f) => f.id === "f_child_file")?.centerFolderId).toBe("cf_child");
+  });
+
+  it("refuses to delete a folder holding protected linked files", async () => {
+    await renderCenter(folderData(), folderFiles());
+
+    const menu = await openFolderMenu("مجلد محمي");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: new RegExp(t("ar", "deleteFolder")) }),
+    );
+
+    await waitFor(() =>
+      expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "deleteProtected")),
+    );
+    expect(screen.queryByRole("dialog", { name: t("ar", "deleteFolder") })).toBeNull();
+    expect(screen.getByText("مجلد محمي")).toBeTruthy();
+    expect(storeMocks.saveAppData).not.toHaveBeenCalled();
+    expect(storeMocks.saveStoredFiles).not.toHaveBeenCalled();
+  });
+});
+
 describe("File Center external app workflow", () => {
   const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
