@@ -99,8 +99,11 @@ describe("Shell navigation (Geo3D visibility)", () => {
     const link = await screen.findByRole("link", { name: new RegExp(t("ar", "geo3d")) });
     expect(link).toHaveAttribute("href", "/geo3d");
 
-    const filesLink = screen.getByRole("link", { name: new RegExp(t("ar", "fileCenter")) });
-    expect(filesLink).toHaveAttribute("href", "/files");
+    // The File Center feature was removed: no /files navigation link remains.
+    expect(screen.queryAllByRole("link", { name: new RegExp(t("ar", "fileCenter")) })).toHaveLength(
+      0,
+    );
+    expect(screen.queryByRole("link", { name: new RegExp(t("ar", "reports")) })).toBeTruthy();
 
     const desktopAside = document.querySelector("aside");
     expect(desktopAside?.className).toContain("overflow-y-auto");
