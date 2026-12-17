@@ -24,7 +24,11 @@ vi.mock("@/lib/nativeSave", () => ({
   downloadBlob: mocks.downloadBlob,
 }));
 
-import { mimeForExternalOpen, openFileExternally } from "@/lib/externalOpen";
+import {
+  mimeForExternalOpen,
+  openFileExternally,
+  preferredAndroidPackageFor,
+} from "@/lib/externalOpen";
 import type { StoredFile } from "@/lib/fileService";
 
 function makeFile(patch: Partial<StoredFile> = {}): StoredFile {
@@ -114,6 +118,14 @@ describe("external open MIME mapping", () => {
 });
 
 describe("Android external open", () => {
+  it("maps Office files to their Microsoft Android packages", () => {
+    expect(preferredAndroidPackageFor("letter.docx")).toBe("com.microsoft.office.word");
+    expect(preferredAndroidPackageFor("sheet.xlsx")).toBe("com.microsoft.office.excel");
+    expect(preferredAndroidPackageFor("slides.pptx")).toBe("com.microsoft.office.powerpoint");
+    expect(preferredAndroidPackageFor("scan.pdf")).toBeUndefined();
+    expect(preferredAndroidPackageFor("photo.png")).toBeUndefined();
+  });
+
   it("calls the native plugin with filename, base64 and MIME", async () => {
     mocks.isNativePlatform.mockReturnValue(true);
     const result = await openFileExternally(makeFile());
@@ -122,8 +134,19 @@ describe("Android external open", () => {
       filename: "report.docx",
       data: "aGVsbG8=",
       mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      preferredPackage: "com.microsoft.office.word",
     });
     expect(mocks.downloadBlob).not.toHaveBeenCalled();
+  });
+
+  it("does not request an Office package for PDFs and images", async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    await openFileExternally(makeFile({ name: "scan.pdf", type: "application/pdf" }));
+    expect(mocks.openFileOnAndroid).toHaveBeenLastCalledWith({
+      filename: "scan.pdf",
+      data: "aGVsbG8=",
+      mimeType: "application/pdf",
+    });
   });
 
   it("reports no compatible app gracefully", async () => {

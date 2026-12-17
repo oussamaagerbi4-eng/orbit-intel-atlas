@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_GEO_SETTINGS, type AppData, type Folder } from "@/lib/dataStore";
 import {
   applyCenterFolderMove,
+  applyFileFavorite,
   applyFileRename,
   categoryOfFile,
   centerFolderAncestors,
@@ -133,6 +134,24 @@ describe("File Center unified query", () => {
     expect(
       queryCenterFiles(files, { ...rootQuery, folderId: "cf1", query: "nested" }).map((f) => f.id),
     ).toEqual(["d"]);
+  });
+
+  it("filters favorites in Reports without changing content or sort timestamps", () => {
+    const favorite = makeFile("fav", "Favorite.docx", { favorite: true, updatedAt: 50 });
+    const plain = makeFile("plain", "Plain.docx", { updatedAt: 60 });
+    expect(
+      queryCenterFiles([favorite, plain], { ...rootQuery, favoriteOnly: true }).map((f) => f.id),
+    ).toEqual(["fav"]);
+    expect(queryCenterFiles([favorite, plain], rootQuery).map((f) => f.id)).toEqual([
+      "plain",
+      "fav",
+    ]);
+
+    const toggled = applyFileFavorite([plain], "plain", true)[0]!;
+    expect(toggled.favorite).toBe(true);
+    expect(toggled.updatedAt).toBe(plain.updatedAt);
+    expect(toggled.name).toBe(plain.name);
+    expect(toggled.hash).toBe(plain.hash);
   });
 
   it("sorts by name, date, size and type without mutating the input array", () => {
