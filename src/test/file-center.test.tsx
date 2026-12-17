@@ -594,6 +594,79 @@ describe("File Center folder rename and metadata-only delete", () => {
     expect(lastSavedFiles().find((f) => f.id === "f_child_file")?.centerFolderId).toBe("cf_child");
   });
 
+  it("folder rename undo survives a reload (persisted with app data)", async () => {
+    const first = await renderCenter(folderData(), folderFiles());
+
+    const menu = await openFolderMenu("المجلد الشقيق");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: new RegExp(t("ar", "renameFolder")) }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: t("ar", "renameFolder") });
+    fireEvent.change(within(dialog).getByLabelText(t("ar", "folderName")), {
+      target: { value: "اسم بعد الإعادة" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: t("ar", "save") }));
+    await waitFor(() =>
+      expect(lastSavedData().folders.find((f) => f.id === "cf_sib")?.name).toBe("اسم بعد الإعادة"),
+    );
+    expect(lastSavedData().pendingCenterUndo).toEqual({
+      kind: "folderRename",
+      folderId: "cf_sib",
+      previousName: "المجلد الشقيق",
+      labelKey: "renamedUndo",
+    });
+    const persistedData = lastSavedData();
+
+    first.unmount();
+    await renderCenter(persistedData, folderFiles());
+    await screen.findByText("اسم بعد الإعادة");
+
+    // Undo action is restored after reload and clears the persisted snapshot.
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "undo") }));
+    await waitFor(() =>
+      expect(lastSavedData().folders.find((f) => f.id === "cf_sib")?.name).toBe("المجلد الشقيق"),
+    );
+    expect(lastSavedData().pendingCenterUndo).toBeNull();
+    expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "undoApplied"));
+  });
+
+  it("nested folder delete undo survives a reload and restores hierarchy + file locations", async () => {
+    const first = await renderCenter(folderData(), folderFiles());
+
+    fireEvent.click(screen.getByText("المجلد الأب"));
+    await screen.findByText("المجلد الفرعي");
+    const menu = await openFolderMenu("المجلد الفرعي");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: new RegExp(t("ar", "deleteFolder")) }),
+    );
+    const confirmDialog = await screen.findByRole("dialog", { name: t("ar", "deleteFolder") });
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: t("ar", "confirm") }));
+    await waitFor(() =>
+      expect(lastSavedData().folders.some((f) => f.id === "cf_child")).toBe(false),
+    );
+    expect(lastSavedData().pendingCenterUndo?.kind).toBe("folderDelete");
+    const persistedData = lastSavedData();
+    const persistedFiles = lastSavedFiles();
+    expect(persistedFiles.find((f) => f.id === "f_child_file")?.centerFolderId).toBe("cf_parent");
+
+    first.unmount();
+    await renderCenter(persistedData, persistedFiles);
+    await screen.findByText("مرفق-مشروع.xlsx");
+
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "undo") }));
+    await waitFor(() =>
+      expect(lastSavedData().folders.some((f) => f.id === "cf_child")).toBe(true),
+    );
+    expect(lastSavedData().folders.find((f) => f.id === "cf_child")?.parentId).toBe("cf_parent");
+    expect(lastSavedData().folders.find((f) => f.id === "cf_grand")?.parentId).toBe("cf_child");
+    const restored = lastSavedFiles().find((f) => f.id === "f_child_file")!;
+    expect(restored.centerFolderId).toBe("cf_child");
+    expect(restored.hash).toBe("hash-f_child_file");
+    expect(restored.name).toBe("داخل-الفرعي.docx");
+    expect(lastSavedFiles().find((f) => f.id === "f_grand_file")?.centerFolderId).toBe("cf_grand");
+    expect(lastSavedData().pendingCenterUndo).toBeNull();
+  });
+
   it("refuses to delete a folder holding protected linked files", async () => {
     await renderCenter(folderData(), folderFiles());
 
