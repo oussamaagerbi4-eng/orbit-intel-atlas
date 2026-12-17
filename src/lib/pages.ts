@@ -1,6 +1,5 @@
 export type PageId =
   | "dashboard"
-  | "files"
   | "workspace"
   | "presentations"
   | "reports"
@@ -13,7 +12,6 @@ export type PageId =
 
 export const PAGE_PATHS = {
   dashboard: "/",
-  files: "/files",
   workspace: "/workspace",
   presentations: "/presentations",
   reports: "/reports",

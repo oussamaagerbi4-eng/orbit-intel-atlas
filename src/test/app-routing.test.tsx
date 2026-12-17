@@ -15,11 +15,19 @@ describe("App routing", () => {
     expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
   });
 
-  it("matches the File Center page at /files", () => {
+  it("no longer matches a dedicated File Center page at /files", () => {
     const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
 
     const matches = router.matchRoutes("/files");
 
-    expect(matches.at(-1)?.routeId).toBe("/files");
+    expect(matches.at(-1)?.routeId).toBe(rootRouteId);
+  });
+
+  it("still matches the Reports page at /reports", () => {
+    const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
+
+    const matches = router.matchRoutes("/reports");
+
+    expect(matches.at(-1)?.routeId).toBe("/reports");
   });
 });
