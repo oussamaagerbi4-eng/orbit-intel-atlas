@@ -10,7 +10,6 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as FilesRouteImport } from './routes/files'
 import { Route as GeoRouteImport } from './routes/geo'
 import { Route as Geo3dRouteImport } from './routes/geo3d'
 import { Route as HistoryRouteImport } from './routes/history'
@@ -25,11 +24,6 @@ import { Route as WorkspaceRouteImport } from './routes/workspace'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const FilesRoute = FilesRouteImport.update({
-  id: '/files',
-  path: '/files',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GeoRoute = GeoRouteImport.update({
@@ -85,7 +79,6 @@ const WorkspaceRoute = WorkspaceRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/files': typeof FilesRoute
   '/geo': typeof GeoRoute
   '/geo3d': typeof Geo3dRoute
   '/history': typeof HistoryRoute
@@ -99,7 +92,6 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/files': typeof FilesRoute
   '/geo': typeof GeoRoute
   '/geo3d': typeof Geo3dRoute
   '/history': typeof HistoryRoute
@@ -114,7 +106,6 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/files': typeof FilesRoute
   '/geo': typeof GeoRoute
   '/geo3d': typeof Geo3dRoute
   '/history': typeof HistoryRoute
@@ -130,7 +121,6 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
-    | '/files'
     | '/geo'
     | '/geo3d'
     | '/history'
@@ -144,7 +134,6 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
-    | '/files'
     | '/geo'
     | '/geo3d'
     | '/history'
@@ -158,7 +147,6 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
-    | '/files'
     | '/geo'
     | '/geo3d'
     | '/history'
@@ -173,7 +161,6 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  FilesRoute: typeof FilesRoute
   GeoRoute: typeof GeoRoute
   Geo3dRoute: typeof Geo3dRoute
   HistoryRoute: typeof HistoryRoute
@@ -193,13 +180,6 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/files': {
-      id: '/files'
-      path: '/files'
-      fullPath: '/files'
-      preLoaderRoute: typeof FilesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/geo': {
@@ -277,7 +257,6 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  FilesRoute: FilesRoute,
   GeoRoute: GeoRoute,
   Geo3dRoute: Geo3dRoute,
   HistoryRoute: HistoryRoute,
