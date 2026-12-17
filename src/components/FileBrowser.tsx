@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Upload,
   FolderPlus,
@@ -20,9 +20,9 @@ import {
   StickyNote,
   Archive,
   ArchiveRestore,
-} from "lucide-react";
-import { useApp } from "@/context/AppContext";
-import { t } from "@/lib/i18n";
+} from 'lucide-react';
+import { useApp } from '@/context/AppContext';
+import { t } from '@/lib/i18n';
 import {
   importFile,
   deleteStoredFile,
@@ -32,23 +32,23 @@ import {
   retrieveFileBlob,
   type FileModule,
   type StoredFile,
-} from "@/lib/fileService";
-import { uid, type Folder as FolderType } from "@/lib/dataStore";
-import { fileReferences } from "@/lib/fileCenter";
-import { FileTypeIcon } from "@/components/FileTypeIcon";
-import { EmptyState } from "@/components/EmptyState";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { CustomSelect } from "@/components/CustomSelect";
-import { Modal } from "@/components/Modal";
+} from '@/lib/fileService';
+import { uid, type Folder as FolderType } from '@/lib/dataStore';
+import { fileReferences } from '@/lib/fileCenter';
+import { FileTypeIcon } from '@/components/FileTypeIcon';
+import { EmptyState } from '@/components/EmptyState';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { CustomSelect } from '@/components/CustomSelect';
+import { Modal } from '@/components/Modal';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { PreviewModal } from "@/components/PreviewModal";
+} from '@/components/ui/dropdown-menu';
+import { PreviewModal } from '@/components/PreviewModal';
 
-type SortKey = "name" | "date" | "size";
+type SortKey = 'name' | 'date' | 'size';
 
 export function FileBrowser({
   module,
@@ -60,7 +60,7 @@ export function FileBrowser({
 }: {
   module: FileModule;
   accept: string;
-  emptyKey: "emptyWorkspace" | "emptyPresentations" | "emptyReports";
+  emptyKey: 'emptyWorkspace' | 'emptyPresentations' | 'emptyReports';
   icon: React.ReactNode;
   renderPreview?: (file: StoredFile | null, onClose: () => void) => React.ReactNode;
   allowArchive?: boolean;
@@ -68,26 +68,23 @@ export function FileBrowser({
   const { data, files, setFiles, mutate, logActivity, showToast } = useApp();
   const lang = data.language;
   const [folderId, setFolderId] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
-  const [sortKey, setSortKey] = useState<SortKey>("date");
+  const [query, setQuery] = useState('');
+  const [sortKey, setSortKey] = useState<SortKey>('date');
   const [favOnly, setFavOnly] = useState(false);
-  const [view, setView] = useState<"grid" | "list">("grid");
+  const [view, setView] = useState<'grid' | 'list'>('grid');
   const [deleteTarget, setDeleteTarget] = useState<StoredFile | null>(null);
-  const [folderDeleteTarget, setFolderDeleteTarget] = useState<{
-    id: string;
-    parentId: string | null;
-  } | null>(null);
+  const [folderDeleteTarget, setFolderDeleteTarget] = useState<{ id: string; parentId: string | null } | null>(null);
   const [previewTarget, setPreviewTarget] = useState<StoredFile | null>(null);
   const [renameTarget, setRenameTarget] = useState<StoredFile | null>(null);
-  const [renameValue, setRenameValue] = useState("");
+  const [renameValue, setRenameValue] = useState('');
   const [infoTarget, setInfoTarget] = useState<StoredFile | null>(null);
   const [moveTarget, setMoveTarget] = useState<StoredFile | null>(null);
   const [newFolderOpen, setNewFolderOpen] = useState(false);
-  const [folderName, setFolderName] = useState("");
+  const [folderName, setFolderName] = useState('');
   const [busy, setBusy] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [notesTarget, setNotesTarget] = useState<StoredFile | null>(null);
-  const [notesValue, setNotesValue] = useState("");
+  const [notesValue, setNotesValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   const folders = data.folders.filter((f) => f.scope === module);
@@ -106,8 +103,8 @@ export function FileBrowser({
     if (allowArchive && !showArchived) list = list.filter((f) => !f.archived);
     if (allowArchive && showArchived) list = list.filter((f) => f.archived);
     const sorted = [...list].sort((a, b) => {
-      if (sortKey === "name") return a.name.localeCompare(b.name);
-      if (sortKey === "size") return b.size - a.size;
+      if (sortKey === 'name') return a.name.localeCompare(b.name);
+      if (sortKey === 'size') return b.size - a.size;
       return b.updatedAt - a.updatedAt;
     });
     return sorted;
@@ -133,24 +130,24 @@ export function FileBrowser({
     setFiles(() => fresh);
     setBusy(false);
     if (imported > 0) {
-      void logActivity("import", t(lang, "importSuccess"), `${imported} ${t(lang, "files")}`);
-      showToast(t(lang, "importSuccess"));
+      void logActivity('import', t(lang, 'importSuccess'), `${imported} ${t(lang, 'files')}`);
+      showToast(t(lang, 'importSuccess'));
     }
-    if (dupes > 0) showToast(t(lang, "importDup"));
-    if (failed > 0) showToast(t(lang, "importFail"));
+    if (dupes > 0) showToast(t(lang, 'importDup'));
+    if (failed > 0) showToast(t(lang, 'importFail'));
   }
 
   async function handleDelete() {
     if (!deleteTarget) return;
     if (deleteTarget.markerOwned || fileReferences(deleteTarget.id, data).length > 0) {
       setDeleteTarget(null);
-      showToast(t(lang, "deleteProtected"));
+      showToast(t(lang, 'deleteProtected'));
       return;
     }
     await deleteStoredFile(deleteTarget.id);
     setFiles((prev) => prev.filter((f) => f.id !== deleteTarget.id));
-    void logActivity("delete", deleteTarget.name, t(lang, "fileDeleted"));
-    showToast(t(lang, "fileDeleted"));
+    void logActivity('delete', deleteTarget.name, t(lang, 'fileDeleted'));
+    showToast(t(lang, 'fileDeleted'));
     setDeleteTarget(null);
   }
 
@@ -158,12 +155,10 @@ export function FileBrowser({
     if (!renameTarget || !renameValue.trim()) return;
     await updateStoredFile(renameTarget.id, { name: renameValue.trim() });
     setFiles((prev) =>
-      prev.map((f) =>
-        f.id === renameTarget.id ? { ...f, name: renameValue.trim(), updatedAt: Date.now() } : f,
-      ),
+      prev.map((f) => (f.id === renameTarget.id ? { ...f, name: renameValue.trim(), updatedAt: Date.now() } : f))
     );
-    void logActivity("rename", renameTarget.name, t(lang, "fileRenamed"));
-    showToast(t(lang, "fileRenamed"));
+    void logActivity('rename', renameTarget.name, t(lang, 'fileRenamed'));
+    showToast(t(lang, 'fileRenamed'));
     setRenameTarget(null);
   }
 
@@ -175,19 +170,15 @@ export function FileBrowser({
   async function toggleArchive(f: StoredFile) {
     await updateStoredFile(f.id, { archived: !f.archived });
     setFiles((prev) => prev.map((x) => (x.id === f.id ? { ...x, archived: !f.archived } : x)));
-    showToast(t(lang, !f.archived ? "archived" : "restore"));
-    void logActivity("archive", f.name, t(lang, !f.archived ? "archived" : "restore"));
+    showToast(t(lang, !f.archived ? 'archived' : 'restore'));
+    void logActivity('archive', f.name, t(lang, !f.archived ? 'archived' : 'restore'));
   }
 
   async function saveNotes() {
     if (!notesTarget) return;
     await updateStoredFile(notesTarget.id, { notes: notesValue });
-    setFiles((prev) =>
-      prev.map((x) =>
-        x.id === notesTarget.id ? { ...x, notes: notesValue, updatedAt: Date.now() } : x,
-      ),
-    );
-    showToast(t(lang, "notesSaved"));
+    setFiles((prev) => prev.map((x) => (x.id === notesTarget.id ? { ...x, notes: notesValue, updatedAt: Date.now() } : x)));
+    showToast(t(lang, 'notesSaved'));
     setNotesTarget(null);
   }
 
@@ -205,9 +196,7 @@ export function FileBrowser({
       // consistent, a deleted folder with stranded contents is not. No file
       // record or blob is ever deleted here.
       const filesSaved = await setFiles((prev) =>
-        prev.map((x) =>
-          x.folderId === f.id ? { ...x, folderId: f.parentId, updatedAt: Date.now() } : x,
-        ),
+        prev.map((x) => (x.folderId === f.id ? { ...x, folderId: f.parentId, updatedAt: Date.now() } : x))
       );
       if (!filesSaved) return;
       // Remove the folder and reparent its direct subfolders in the same
@@ -222,27 +211,23 @@ export function FileBrowser({
     } catch {
       // Unexpected failure: abort without continuing the deletion and
       // surface it instead of swallowing it silently.
-      showToast(t(lang, "saveFailed"));
+      showToast(t(lang, 'saveFailed'));
     }
   }
 
   async function handleMove(destination: string | null) {
     if (!moveTarget) return;
     await updateStoredFile(moveTarget.id, { folderId: destination });
-    setFiles((prev) =>
-      prev.map((f) =>
-        f.id === moveTarget.id ? { ...f, folderId: destination, updatedAt: Date.now() } : f,
-      ),
-    );
-    void logActivity("move", moveTarget.name, t(lang, "fileMoved"));
-    showToast(t(lang, "fileMoved"));
+    setFiles((prev) => prev.map((f) => (f.id === moveTarget.id ? { ...f, folderId: destination, updatedAt: Date.now() } : f)));
+    void logActivity('move', moveTarget.name, t(lang, 'fileMoved'));
+    showToast(t(lang, 'fileMoved'));
     setMoveTarget(null);
   }
 
   async function createFolder() {
     if (!folderName.trim()) return;
     const folder: FolderType = {
-      id: uid("fold"),
+      id: uid('fold'),
       name: folderName.trim(),
       parentId: folderId,
       scope: module,
@@ -250,20 +235,20 @@ export function FileBrowser({
     };
     const saved = await mutate((d) => ({ ...d, folders: [...d.folders, folder] }));
     if (!saved) return;
-    showToast(t(lang, "folderCreated"));
-    setFolderName("");
+    showToast(t(lang, 'folderCreated'));
+    setFolderName('');
     setNewFolderOpen(false);
   }
 
   async function duplicateFile(f: StoredFile) {
     const blobRes = await retrieveFileBlob(f.id);
     if (!blobRes) return;
-    const copyName = f.name.replace(/(\.[^.]+)$/, " (copy)$1");
+    const copyName = f.name.replace(/(\.[^.]+)$/, ' (copy)$1');
     const newFile = new File([blobRes], copyName, { type: f.type });
     const res = await importFile(newFile, module, f.folderId);
     const fresh = await listStoredFiles();
     setFiles(() => fresh);
-    if (res.ok) showToast(t(lang, "importSuccess"));
+    if (res.ok) showToast(t(lang, 'importSuccess'));
   }
 
   const crumbs = folders
@@ -285,7 +270,7 @@ export function FileBrowser({
           className="hidden"
           onChange={(e) => {
             void handleImport(e.target.files);
-            e.target.value = "";
+            e.target.value = '';
           }}
         />
         <button
@@ -294,68 +279,65 @@ export function FileBrowser({
           className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent-600 hover:bg-accent-700 disabled:opacity-50 text-white text-sm font-medium transition-colors"
         >
           <Upload size={16} />
-          {busy ? t(lang, "importing") : t(lang, "importBtn")}
+          {busy ? t(lang, 'importing') : t(lang, 'importBtn')}
         </button>
         <button
           onClick={() => setNewFolderOpen(true)}
           className="flex items-center gap-2 px-4 py-2.5 rounded-xl glass text-sm font-medium hover:border-accent-500/40 transition-all"
         >
           <FolderPlus size={16} className="text-accent-500" />
-          {t(lang, "newFolder")}
+          {t(lang, 'newFolder')}
         </button>
         <div className="relative flex-1 min-w-40">
-          <Search
-            size={15}
-            className="absolute start-3 top-1/2 -translate-y-1/2 text-surface-400"
-          />
+          <Search size={15} className="absolute start-3 top-1/2 -translate-y-1/2 text-surface-400" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t(lang, "searchPlaceholder")}
+            placeholder={t(lang, 'searchPlaceholder')}
             className="w-full glass rounded-xl py-2.5 ps-9 pe-3 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
           />
         </div>
         <CustomSelect
           value={sortKey}
           onChange={(v) => setSortKey(v as SortKey)}
-          ariaLabel={t(lang, "sort")}
+          ariaLabel={t(lang, 'sort')}
           options={[
-            { value: "date", label: t(lang, "sortDate") },
-            { value: "name", label: t(lang, "sortName") },
-            { value: "size", label: t(lang, "sortSize") },
+            { value: 'date', label: t(lang, 'sortDate') },
+            { value: 'name', label: t(lang, 'sortName') },
+            { value: 'size', label: t(lang, 'sortSize') },
           ]}
           className="glass rounded-xl px-3 py-2.5 text-sm cursor-pointer bg-transparent flex items-center gap-2 shrink-0"
         />
         <button
           onClick={() => setFavOnly(!favOnly)}
-          className={`p-2.5 rounded-xl glass transition-all ${favOnly ? "text-amber-400 border-amber-400/40" : ""}`}
+          className={`p-2.5 rounded-xl glass transition-all ${favOnly ? 'text-amber-400 border-amber-400/40' : ''}`}
           aria-pressed={favOnly}
-          title={t(lang, "favoritesOnly")}
+          title={t(lang, 'favoritesOnly')}
         >
-          <Star size={16} className={favOnly ? "fill-amber-400" : ""} />
+          <Star size={16} className={favOnly ? 'fill-amber-400' : ''} />
         </button>
         {allowArchive && (
           <button
             onClick={() => setShowArchived(!showArchived)}
-            className={`p-2.5 rounded-xl glass transition-all ${showArchived ? "text-accent-500 border-accent-500/40" : ""}`}
+            className={`p-2.5 rounded-xl glass transition-all ${showArchived ? 'text-accent-500 border-accent-500/40' : ''}`}
             aria-pressed={showArchived}
-            title={t(lang, "archived")}
+            title={t(lang, 'archived')}
           >
             <Archive size={16} />
           </button>
         )}
         <div className="flex glass rounded-xl overflow-hidden">
           <button
-            onClick={() => setView("grid")}
-            className={`p-2.5 ${view === "grid" ? "text-accent-500 bg-accent-500/10" : "text-surface-400"}`}
-            aria-label={t(lang, "grid")}
+            onClick={() => setView('grid')}
+            className={`p-2.5 ${view === 'grid' ? 'text-accent-500 bg-accent-500/10' : 'text-surface-400'}`}
+            aria-label={t(lang, 'grid')}
           >
             <LayoutGrid size={16} />
           </button>
           <button
-            onClick={() => setView("list")}
-            className={`p-2.5 ${view === "list" ? "text-accent-500 bg-accent-500/10" : "text-surface-400"}`}
-            aria-label={t(lang, "list")}
+            onClick={() => setView('list')}
+            className={`p-2.5 ${view === 'list' ? 'text-accent-500 bg-accent-500/10' : 'text-surface-400'}`}
+            aria-label={t(lang, 'list')}
           >
             <List size={16} />
           </button>
@@ -366,16 +348,16 @@ export function FileBrowser({
       <div className="flex items-center gap-1.5 text-sm text-surface-500 dark:text-surface-400">
         <button
           onClick={() => setFolderId(null)}
-          className={`hover:text-accent-500 transition-colors ${folderId === null ? "text-accent-500 font-medium" : ""}`}
+          className={`hover:text-accent-500 transition-colors ${folderId === null ? 'text-accent-500 font-medium' : ''}`}
         >
-          {t(lang, "root")}
+          {t(lang, 'root')}
         </button>
         {crumbs.map((c) => (
           <React.Fragment key={c.id}>
-            {lang === "ar" ? <ChevronLeft size={13} /> : <ChevronRight size={13} />}
+            {lang === 'ar' ? <ChevronLeft size={13} /> : <ChevronRight size={13} />}
             <button
               onClick={() => setFolderId(c.id)}
-              className={`hover:text-accent-500 transition-colors ${c.id === folderId ? "text-accent-500 font-medium" : ""}`}
+              className={`hover:text-accent-500 transition-colors ${c.id === folderId ? 'text-accent-500 font-medium' : ''}`}
             >
               {c.name}
             </button>
@@ -393,7 +375,7 @@ export function FileBrowser({
               tabIndex={0}
               onClick={() => setFolderId(f.id)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   setFolderId(f.id);
                 }
@@ -404,7 +386,7 @@ export function FileBrowser({
               <span className="text-sm font-medium truncate flex-1">{f.name}</span>
               <button
                 type="button"
-                aria-label={t(lang, "delete")}
+                aria-label={t(lang, 'delete')}
                 onClick={(e) => {
                   e.stopPropagation();
                   void deleteFolder(f);
@@ -420,10 +402,10 @@ export function FileBrowser({
 
       {/* Files */}
       {visible.length === 0 && subFolders.length === 0 ? (
-        <EmptyState title={t(lang, "emptyTitle")} message={t(lang, emptyKey)} icon={icon} />
+        <EmptyState title={t(lang, 'emptyTitle')} message={t(lang, emptyKey)} icon={icon} />
       ) : visible.length === 0 ? (
-        <p className="text-sm text-surface-400 text-center py-10">{t(lang, "noFilesHere")}</p>
-      ) : view === "grid" ? (
+        <p className="text-sm text-surface-400 text-center py-10">{t(lang, 'noFilesHere')}</p>
+      ) : view === 'grid' ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
           {visible.map((f) => (
             <FileCard
@@ -448,7 +430,7 @@ export function FileBrowser({
               onDuplicate={() => void duplicateFile(f)}
               onNotes={() => {
                 setNotesTarget(f);
-                setNotesValue(f.notes || "");
+                setNotesValue(f.notes || '');
               }}
               {...(allowArchive ? { onArchive: () => void toggleArchive(f) } : {})}
             />
@@ -458,33 +440,14 @@ export function FileBrowser({
         <div className="glass rounded-2xl overflow-hidden">
           <ul className="divide-y divide-surface-100 dark:divide-surface-800/60">
             {visible.map((f) => (
-              <li
-                key={f.id}
-                className="flex items-center gap-3 px-4 py-3 hover:bg-surface-100/50 dark:hover:bg-surface-800/40 transition-colors"
-              >
+              <li key={f.id} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-100/50 dark:hover:bg-surface-800/40 transition-colors">
                 <FileTypeIcon name={f.name} size={20} />
-                <button
-                  onClick={() => setPreviewTarget(f)}
-                  className="text-sm flex-1 min-w-0 truncate text-start hover:text-accent-500 transition-colors"
-                >
+                <button onClick={() => setPreviewTarget(f)} className="text-sm flex-1 min-w-0 truncate text-start hover:text-accent-500 transition-colors">
                   {f.name}
                 </button>
-                <span className="text-[11px] text-surface-400 hidden sm:block">
-                  {formatBytes(f.size)}
-                </span>
-                <button
-                  onClick={() => void toggleFav(f)}
-                  aria-label={t(lang, "pinFavorite")}
-                  className="p-1"
-                >
-                  <Star
-                    size={15}
-                    className={
-                      f.favorite
-                        ? "fill-amber-400 text-amber-400"
-                        : "text-surface-300 dark:text-surface-600"
-                    }
-                  />
+                <span className="text-[11px] text-surface-400 hidden sm:block">{formatBytes(f.size)}</span>
+                <button onClick={() => void toggleFav(f)} aria-label={t(lang, 'pinFavorite')} className="p-1">
+                  <Star size={15} className={f.favorite ? 'fill-amber-400 text-amber-400' : 'text-surface-300 dark:text-surface-600'} />
                 </button>
                 <FileActions
                   onRename={() => {
@@ -498,7 +461,7 @@ export function FileBrowser({
                   onPreview={() => setPreviewTarget(f)}
                   onNotes={() => {
                     setNotesTarget(f);
-                    setNotesValue(f.notes || "");
+                    setNotesValue(f.notes || '');
                   }}
                   {...(allowArchive ? { onArchive: () => void toggleArchive(f) } : {})}
                 />
@@ -509,80 +472,53 @@ export function FileBrowser({
       )}
 
       {/* New folder modal */}
-      <Modal
-        open={newFolderOpen}
-        onClose={() => setNewFolderOpen(false)}
-        title={t(lang, "createFolder")}
-        width="max-w-sm"
-      >
+      <Modal open={newFolderOpen} onClose={() => setNewFolderOpen(false)} title={t(lang, 'createFolder')} width="max-w-sm">
         <input
           autoFocus
           value={folderName}
           onChange={(e) => setFolderName(e.target.value)}
-          placeholder={t(lang, "folderName")}
+          placeholder={t(lang, 'folderName')}
           className="w-full glass rounded-xl px-4 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
-          onKeyDown={(e) => e.key === "Enter" && void createFolder()}
+          onKeyDown={(e) => e.key === 'Enter' && void createFolder()}
         />
         <div className="flex justify-end gap-2 mt-4">
-          <button
-            onClick={() => setNewFolderOpen(false)}
-            className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700"
-          >
-            {t(lang, "cancel")}
+          <button onClick={() => setNewFolderOpen(false)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
+            {t(lang, 'cancel')}
           </button>
-          <button
-            onClick={() => void createFolder()}
-            className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white"
-          >
-            {t(lang, "createFolder")}
+          <button onClick={() => void createFolder()} className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white">
+            {t(lang, 'createFolder')}
           </button>
         </div>
       </Modal>
 
       {/* Rename modal */}
-      <Modal
-        open={!!renameTarget}
-        onClose={() => setRenameTarget(null)}
-        title={t(lang, "rename")}
-        width="max-w-sm"
-      >
+      <Modal open={!!renameTarget} onClose={() => setRenameTarget(null)} title={t(lang, 'rename')} width="max-w-sm">
         <input
           autoFocus
           value={renameValue}
           onChange={(e) => setRenameValue(e.target.value)}
           className="w-full glass rounded-xl px-4 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
-          onKeyDown={(e) => e.key === "Enter" && void handleRename()}
+          onKeyDown={(e) => e.key === 'Enter' && void handleRename()}
         />
         <div className="flex justify-end gap-2 mt-4">
-          <button
-            onClick={() => setRenameTarget(null)}
-            className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700"
-          >
-            {t(lang, "cancel")}
+          <button onClick={() => setRenameTarget(null)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
+            {t(lang, 'cancel')}
           </button>
-          <button
-            onClick={() => void handleRename()}
-            className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white"
-          >
-            {t(lang, "save")}
+          <button onClick={() => void handleRename()} className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white">
+            {t(lang, 'save')}
           </button>
         </div>
       </Modal>
 
       {/* Move modal */}
-      <Modal
-        open={!!moveTarget}
-        onClose={() => setMoveTarget(null)}
-        title={t(lang, "moveToFolder")}
-        width="max-w-sm"
-      >
+      <Modal open={!!moveTarget} onClose={() => setMoveTarget(null)} title={t(lang, 'moveToFolder')} width="max-w-sm">
         <div className="space-y-1 max-h-72 overflow-y-auto scrollbar-thin">
           <button
             onClick={() => void handleMove(null)}
             className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors"
           >
             <FolderOpen size={16} className="text-accent-500" />
-            {t(lang, "root")}
+            {t(lang, 'root')}
           </button>
           {folders
             .filter((f) => f.id !== moveTarget?.folderId)
@@ -596,29 +532,19 @@ export function FileBrowser({
                 {f.name}
               </button>
             ))}
-          {folders.length === 0 && (
-            <p className="text-sm text-surface-400 py-4 text-center">{t(lang, "emptyMsg")}</p>
-          )}
+          {folders.length === 0 && <p className="text-sm text-surface-400 py-4 text-center">{t(lang, 'emptyMsg')}</p>}
         </div>
       </Modal>
 
       {/* Info modal */}
-      <Modal
-        open={!!infoTarget}
-        onClose={() => setInfoTarget(null)}
-        title={t(lang, "info")}
-        width="max-w-sm"
-      >
+      <Modal open={!!infoTarget} onClose={() => setInfoTarget(null)} title={t(lang, 'info')} width="max-w-sm">
         {infoTarget && (
           <dl className="space-y-3 text-sm">
-            <InfoRow label={t(lang, "rename")} value={infoTarget.name} />
-            <InfoRow label={t(lang, "size")} value={formatBytes(infoTarget.size)} />
-            <InfoRow label={t(lang, "type")} value={infoTarget.type} />
-            <InfoRow
-              label={t(lang, "modified")}
-              value={new Date(infoTarget.updatedAt).toLocaleString(lang === "ar" ? "ar" : "fr")}
-            />
-            <InfoRow label="ID" value={infoTarget.hash.slice(0, 16) + "…"} />
+            <InfoRow label={t(lang, 'rename')} value={infoTarget.name} />
+            <InfoRow label={t(lang, 'size')} value={formatBytes(infoTarget.size)} />
+            <InfoRow label={t(lang, 'type')} value={infoTarget.type} />
+            <InfoRow label={t(lang, 'modified')} value={new Date(infoTarget.updatedAt).toLocaleString(lang === 'ar' ? 'ar' : 'fr')} />
+            <InfoRow label="ID" value={infoTarget.hash.slice(0, 16) + '…'} />
           </dl>
         )}
       </Modal>
@@ -631,51 +557,41 @@ export function FileBrowser({
       )}
 
       {/* Notes modal */}
-      <Modal
-        open={!!notesTarget}
-        onClose={() => setNotesTarget(null)}
-        title={`${t(lang, "notes")} — ${notesTarget?.name || ""}`}
-        width="max-w-sm"
-      >
+      <Modal open={!!notesTarget} onClose={() => setNotesTarget(null)} title={`${t(lang, 'notes')} — ${notesTarget?.name || ''}`} width="max-w-sm">
         <textarea
           autoFocus
           value={notesValue}
           onChange={(e) => setNotesValue(e.target.value)}
           rows={5}
-          placeholder={t(lang, "addNotes")}
+          placeholder={t(lang, 'addNotes')}
           className="w-full glass rounded-xl px-4 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40 resize-none"
         />
         <div className="flex justify-end gap-2 mt-4">
-          <button
-            onClick={() => setNotesTarget(null)}
-            className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700"
-          >
-            {t(lang, "cancel")}
+          <button onClick={() => setNotesTarget(null)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
+            {t(lang, 'cancel')}
           </button>
-          <button
-            onClick={() => void saveNotes()}
-            className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white"
-          >
-            {t(lang, "save")}
+          <button onClick={() => void saveNotes()} className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white">
+            {t(lang, 'save')}
           </button>
         </div>
       </Modal>
 
       <ConfirmDialog
         open={!!deleteTarget}
-        title={t(lang, "confirmDelete")}
-        message={`${t(lang, "confirmDeleteMsg")} — ${deleteTarget?.name || ""}`}
+        title={t(lang, 'confirmDelete')}
+        message={`${t(lang, 'confirmDeleteMsg')} — ${deleteTarget?.name || ''}`}
         onConfirm={() => void handleDelete()}
         onCancel={() => setDeleteTarget(null)}
       />
 
       <ConfirmDialog
         open={!!folderDeleteTarget}
-        title={t(lang, "confirmDelete")}
-        message={t(lang, "deleteFolderConfirm")}
+        title={t(lang, 'confirmDelete')}
+        message={t(lang, 'deleteFolderConfirm')}
         onConfirm={() => void confirmDeleteFolder()}
         onCancel={() => setFolderDeleteTarget(null)}
       />
+
     </div>
   );
 }
@@ -712,10 +628,7 @@ function FileActions({
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
-        <button
-          aria-label="Actions"
-          className="p-1.5 rounded-lg hover:bg-surface-200 dark:hover:bg-surface-700"
-        >
+        <button aria-label="Actions" className="p-1.5 rounded-lg hover:bg-surface-200 dark:hover:bg-surface-700">
           <MoreVertical size={16} />
         </button>
       </DropdownMenuTrigger>
@@ -728,22 +641,8 @@ function FileActions({
         collisionPadding={12}
         className="glass w-44 rounded-xl p-1.5 shadow-lg"
       >
-        <MenuItem
-          icon={Eye}
-          labelKey="preview"
-          onClick={() => {
-            onPreview();
-            setOpen(false);
-          }}
-        />
-        <MenuItem
-          icon={StickyNote}
-          labelKey="notes"
-          onClick={() => {
-            onNotes();
-            setOpen(false);
-          }}
-        />
+        <MenuItem icon={Eye} labelKey="preview" onClick={() => { onPreview(); setOpen(false); }} />
+        <MenuItem icon={StickyNote} labelKey="notes" onClick={() => { onNotes(); setOpen(false); }} />
         {onArchive && (
           <MenuItem
             icon={Archive}
@@ -754,47 +653,11 @@ function FileActions({
             }}
           />
         )}
-        <MenuItem
-          icon={Pencil}
-          labelKey="rename"
-          onClick={() => {
-            onRename();
-            setOpen(false);
-          }}
-        />
-        <MenuItem
-          icon={FolderInput}
-          labelKey="move"
-          onClick={() => {
-            onMove();
-            setOpen(false);
-          }}
-        />
-        <MenuItem
-          icon={Copy}
-          labelKey="duplicate"
-          onClick={() => {
-            onDuplicate();
-            setOpen(false);
-          }}
-        />
-        <MenuItem
-          icon={Info}
-          labelKey="info"
-          onClick={() => {
-            onInfo();
-            setOpen(false);
-          }}
-        />
-        <MenuItem
-          icon={Trash2}
-          labelKey="delete"
-          onClick={() => {
-            onDelete();
-            setOpen(false);
-          }}
-          danger
-        />
+        <MenuItem icon={Pencil} labelKey="rename" onClick={() => { onRename(); setOpen(false); }} />
+        <MenuItem icon={FolderInput} labelKey="move" onClick={() => { onMove(); setOpen(false); }} />
+        <MenuItem icon={Copy} labelKey="duplicate" onClick={() => { onDuplicate(); setOpen(false); }} />
+        <MenuItem icon={Info} labelKey="info" onClick={() => { onInfo(); setOpen(false); }} />
+        <MenuItem icon={Trash2} labelKey="delete" onClick={() => { onDelete(); setOpen(false); }} danger />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -807,7 +670,7 @@ function MenuItem({
   danger,
 }: {
   icon: React.ElementType;
-  labelKey: "preview" | "rename" | "move" | "duplicate" | "info" | "delete" | "notes" | "archive";
+  labelKey: 'preview' | 'rename' | 'move' | 'duplicate' | 'info' | 'delete' | 'notes' | 'archive';
   onClick: () => void;
   danger?: boolean;
 }) {
@@ -817,8 +680,8 @@ function MenuItem({
       onSelect={() => onClick()}
       className={`w-full gap-2.5 px-3.5 py-2 text-sm transition-colors cursor-pointer rounded-none [&>svg]:size-[15px] ${
         danger
-          ? "text-red-500 hover:bg-red-500/10 focus:bg-red-500/10 focus:text-red-500"
-          : "hover:bg-surface-100 dark:hover:bg-surface-800 focus:bg-surface-100 dark:focus:bg-surface-800"
+          ? 'text-red-500 hover:bg-red-500/10 focus:bg-red-500/10 focus:text-red-500'
+          : 'hover:bg-surface-100 dark:hover:bg-surface-800 focus:bg-surface-100 dark:focus:bg-surface-800'
       }`}
     >
       <Icon size={15} />
@@ -841,7 +704,7 @@ function FileCard({
   onArchive,
 }: {
   file: StoredFile;
-  lang: "ar" | "fr";
+  lang: 'ar' | 'fr';
   onFav: () => void;
   onPreview: () => void;
   onRename: () => void;
@@ -856,17 +719,10 @@ function FileCard({
     <div className="glass rounded-2xl p-4 flex flex-col items-center text-center gap-2 hover:-translate-y-0.5 hover:shadow-lg transition-all duration-200 group relative">
       <button
         onClick={onFav}
-        aria-label={t(lang, "pinFavorite")}
+        aria-label={t(lang, 'pinFavorite')}
         className="absolute top-2.5 end-2.5 p-1"
       >
-        <Star
-          size={15}
-          className={
-            file.favorite
-              ? "fill-amber-400 text-amber-400"
-              : "text-surface-300 dark:text-surface-600 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity"
-          }
-        />
+        <Star size={15} className={file.favorite ? 'fill-amber-400 text-amber-400' : 'text-surface-300 dark:text-surface-600 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity'} />
       </button>
       <button onClick={onPreview} className="flex flex-col items-center gap-2 w-full">
         <div className="w-14 h-14 rounded-2xl bg-surface-100 dark:bg-surface-800/80 flex items-center justify-center">
