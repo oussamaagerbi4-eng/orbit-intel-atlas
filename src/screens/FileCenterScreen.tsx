@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Upload,
   FolderPlus,
@@ -188,7 +188,25 @@ export function FileCenterPage({
         labelKey: TranslationKey;
       }
     | null
-  >(null);
+  >(() => {
+    // Restore a persisted folder undo (rename/delete) after a reload.
+    const pending = data.pendingCenterUndo;
+    if (!pending) return null;
+    return pending.kind === "folderRename"
+      ? { ...pending }
+      : { ...pending, snapshot: pending.snapshot as FileSnapshotEntry[] };
+  });
+  // Restore a persisted folder undo when app data finishes loading (or when
+  // it appears) and no session undo is currently showing.
+  const pendingCenterUndo = data.pendingCenterUndo;
+  useEffect(() => {
+    if (undo || !pendingCenterUndo) return;
+    setUndo(
+      pendingCenterUndo.kind === "folderRename"
+        ? { ...pendingCenterUndo }
+        : { ...pendingCenterUndo, snapshot: pendingCenterUndo.snapshot as FileSnapshotEntry[] },
+    );
+  }, [undo, pendingCenterUndo]);
   const [folderRenameTarget, setFolderRenameTarget] = useState<FolderType | null>(null);
   const [folderRenameValue, setFolderRenameValue] = useState("");
   const [folderRenameError, setFolderRenameError] = useState<string | null>(null);
@@ -361,6 +379,12 @@ export function FileCenterPage({
     const saved = await mutate((d) => ({
       ...d,
       folders: d.folders.map((f) => (f.id === target.id ? { ...f, name: trimmed } : f)),
+      pendingCenterUndo: {
+        kind: "folderRename",
+        folderId: target.id,
+        previousName,
+        labelKey: "renamedUndo",
+      },
     }));
     if (!saved) {
       showToast(t(lang, "saveFailed"));
@@ -432,6 +456,13 @@ export function FileCenterPage({
       const saved = await mutate((d) => ({
         ...d,
         folders: applyCenterFolderRemoval(d.folders, target.id),
+        pendingCenterUndo: {
+          kind: "folderDelete",
+          folder: target,
+          snapshot,
+          subfolderParents,
+          labelKey: "folderDeletedUndo",
+        },
       }));
       if (!saved) {
         showToast(t(lang, "saveFailed"));
@@ -521,6 +552,18 @@ export function FileCenterPage({
     });
   }
 
+  function dismissUndo() {
+    // A dismissed undo must not resurrect after a reload: clear the
+    // persisted snapshot first, then hide the bar.
+    if (!data.pendingCenterUndo) {
+      setUndo(null);
+      return;
+    }
+    void mutate((d) => ({ ...d, pendingCenterUndo: null })).then((saved) => {
+      if (saved) setUndo(null);
+    });
+  }
+
   async function handleUndo() {
     if (!undo) return;
     if (undo.kind === "folderRename") {
@@ -529,6 +572,7 @@ export function FileCenterPage({
         folders: d.folders.map((f) =>
           f.id === undo.folderId ? { ...f, name: undo.previousName } : f,
         ),
+        pendingCenterUndo: null,
       }));
       if (!saved) return;
       setUndo(null);
@@ -545,6 +589,7 @@ export function FileCenterPage({
           : [...d.folders, undo.folder];
         return {
           ...d,
+          pendingCenterUndo: null,
           folders: restored.map((f) =>
             previousParentById.has(f.id)
               ? { ...f, parentId: previousParentById.get(f.id) ?? null }
@@ -865,7 +910,7 @@ export function FileCenterPage({
           </button>
           <button
             type="button"
-            onClick={() => setUndo(null)}
+            onClick={() => dismissUndo()}
             aria-label={t(lang, "close")}
             className="p-1.5 rounded-lg text-surface-400 hover:text-accent-500"
           >
