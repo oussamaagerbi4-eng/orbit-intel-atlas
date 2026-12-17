@@ -51,6 +51,24 @@ export function isExternalOpenBlocked(filename: string): boolean {
   return BLOCKED_EXTERNAL_EXTENSIONS.has(extOf(filename));
 }
 
+// Microsoft Office packages on Android. Word/Excel/PowerPoint are preferred
+// only when the matching app is installed; otherwise the plugin reports no-app
+// and the UI offers an explicit download instead of pretending it opened.
+const ANDROID_PREFERRED_PACKAGE: Record<string, string> = {
+  doc: "com.microsoft.office.word",
+  docx: "com.microsoft.office.word",
+  rtf: "com.microsoft.office.word",
+  xls: "com.microsoft.office.excel",
+  xlsx: "com.microsoft.office.excel",
+  csv: "com.microsoft.office.excel",
+  ppt: "com.microsoft.office.powerpoint",
+  pptx: "com.microsoft.office.powerpoint",
+};
+
+export function preferredAndroidPackageFor(filename: string): string | undefined {
+  return ANDROID_PREFERRED_PACKAGE[extOf(filename)];
+}
+
 function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -167,10 +185,12 @@ export async function openFileExternally(file: StoredFile): Promise<ExternalOpen
     try {
       const base64 = await blobToBase64(blob);
       const { openFileOnAndroid } = await import("./androidExternalOpen");
+      const preferredPackage = preferredAndroidPackageFor(file.name);
       const result = await openFileOnAndroid({
         filename: file.name,
         data: base64,
         mimeType,
+        ...(preferredPackage ? { preferredPackage } : {}),
       });
       if (
         result?.status === "opened" ||

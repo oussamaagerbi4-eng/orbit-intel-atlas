@@ -31,12 +31,20 @@ public class ExternalOpenPlugin extends Plugin {
             "vbs", "wsf", "wsh"
         )
     );
+    private static final java.util.Set<String> PREFERRED_PACKAGES = new java.util.HashSet<>(
+        java.util.Arrays.asList(
+            "com.microsoft.office.word",
+            "com.microsoft.office.excel",
+            "com.microsoft.office.powerpoint"
+        )
+    );
 
     @PluginMethod
     public void openFile(PluginCall call) {
         String filename = call.getString("filename", "file");
         String data = call.getString("data");
         String mimeType = normalizeMimeType(call.getString("mimeType"));
+        String preferredPackage = normalizePreferredPackage(call.getString("preferredPackage"));
         if (data == null || data.isEmpty()) {
             call.resolve(status("failed"));
             return;
@@ -110,6 +118,43 @@ public class ExternalOpenPlugin extends Plugin {
                 return;
             }
 
+            // Office files target the matching Microsoft app when installed.
+            // If it is absent we report no-app (the UI then offers download)
+            // instead of silently opening a different app under a Word/Excel/
+            // PowerPoint label.
+            if (preferredPackage != null) {
+                boolean installed = false;
+                for (ResolveInfo info : handlers) {
+                    if (info.activityInfo != null
+                        && preferredPackage.equals(info.activityInfo.packageName)) {
+                        installed = true;
+                        break;
+                    }
+                }
+                if (!installed) {
+                    deleteRecursively(exportDir);
+                    call.resolve(status("no-app"));
+                    return;
+                }
+                Intent targeted = new Intent(intent);
+                targeted.setPackage(preferredPackage);
+                targeted.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                final File cleanupOnFailure = exportDir;
+                getBridge().executeOnMainThread(() -> {
+                    try {
+                        activity.startActivity(targeted);
+                        call.resolve(status("opened"));
+                    } catch (ActivityNotFoundException ex) {
+                        deleteRecursively(cleanupOnFailure);
+                        call.resolve(status("no-app"));
+                    } catch (Exception ex) {
+                        deleteRecursively(cleanupOnFailure);
+                        call.resolve(status("failed"));
+                    }
+                });
+                return;
+            }
+
             Intent chooser = Intent.createChooser(intent, null);
             chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
 
@@ -145,6 +190,13 @@ public class ExternalOpenPlugin extends Plugin {
             return mimeType;
         }
         return "*/*";
+    }
+
+    private String normalizePreferredPackage(String preferredPackage) {
+        if (preferredPackage != null && PREFERRED_PACKAGES.contains(preferredPackage)) {
+            return preferredPackage;
+        }
+        return null;
     }
 
     private boolean isBlockedFilename(String raw) {

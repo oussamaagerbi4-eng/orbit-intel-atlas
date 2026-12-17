@@ -9,6 +9,7 @@ interface ExternalOpenPlugin {
     filename: string;
     data: string;
     mimeType: string;
+    preferredPackage?: string;
   }): Promise<AndroidExternalOpenResult>;
 }
 
@@ -20,6 +21,7 @@ export function openFileOnAndroid(options: {
   filename: string;
   data: string;
   mimeType: string;
+  preferredPackage?: string;
 }): Promise<AndroidExternalOpenResult> {
   return ExternalOpen.openFile(options);
 }
