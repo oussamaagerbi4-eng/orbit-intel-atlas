@@ -11,6 +11,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   danger = true,
+  confirmLabel,
 }: {
   open: boolean;
   title: string;
@@ -18,6 +19,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
   danger?: boolean;
+  confirmLabel?: string;
 }) {
   const { data } = useApp();
   const lang = data.language;
@@ -45,7 +47,7 @@ export function ConfirmDialog({
             danger ? 'bg-red-600 hover:bg-red-700' : 'bg-accent-600 hover:bg-accent-700'
           }`}
         >
-          {t(lang, 'confirm')}
+          {confirmLabel ?? t(lang, 'confirm')}
         </button>
       </div>
     </Modal>

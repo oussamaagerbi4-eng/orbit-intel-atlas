@@ -3,25 +3,87 @@ import { sanitizeMarkerSize } from './geo';
 import {
   uid,
   type GeoCategory,
+  type GeoFolder,
   type GeoPolygon,
   type GeoRoute,
+  type KmlImportRecord,
   type MapBookmark,
   type MarkerIconId,
   type RouteLineStyle,
 } from './dataStore';
+
+export interface KmlSkippedItem {
+  kind: 'NetworkLink' | 'GroundOverlay' | 'Model' | 'Tour' | 'ScreenOverlay' | 'Placemark';
+  name: string;
+}
+
+export interface KmlIconImage {
+  /** Normalized archive path key used to match IconStyle hrefs. */
+  key: string;
+  name: string;
+  blob: Blob;
+}
+
+export interface KmlImportUndo {
+  markerIds: string[];
+  routeIds: string[];
+  polygonIds: string[];
+  folderIds: string[];
+  /** Owned marker-photo ids stored for this import (cleanup-safe). */
+  photoIds: string[];
+}
 
 export interface KmlImportResult {
   ok: true;
   markers: MapBookmark[];
   routes: GeoRoute[];
   polygons: GeoPolygon[];
+  /** New GeoFolders preserving the Document/Folder hierarchy. */
+  folders: GeoFolder[];
+  /** Explicitly skipped elements (never dropped silently). */
+  skipped: KmlSkippedItem[];
   warnings: string[];
+  summary: { points: number; lines: number; zones: number; folders: number };
+  /** KMZ icon images extracted from the archive (for owned storage by caller). */
+  images: KmlIconImage[];
+  /** Which imported marker uses which extracted image (by image key). */
+  markerIcons: Array<{ markerId: string; imageKey: string }>;
 }
 
 export interface KmlImportError {
   ok: false;
-  error: 'empty' | 'invalid_xml' | 'not_kml' | 'no_features' | 'invalid_kmz';
+  error: 'empty' | 'invalid_xml' | 'not_kml' | 'no_features' | 'invalid_kmz' | 'too_large';
   detail?: string;
+}
+
+/** Safety limits (zip-bomb / UI freeze protection). */
+export const MAX_KML_FILE_BYTES = 25 * 1024 * 1024;
+export const MAX_KMZ_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+export const MAX_KMZ_ENTRIES = 256;
+export const MAX_KML_TEXT_CHARS = 10 * 1024 * 1024;
+export const MAX_KMZ_IMAGE_BYTES = 8 * 1024 * 1024;
+export const MAX_KMZ_IMAGES = 50;
+export const MAX_KML_FEATURES = 5000;
+
+/** Finds a previous import of the same file content, if any. */
+export function findDuplicateKmlImport(
+  history: KmlImportRecord[] | undefined,
+  hash: string,
+): KmlImportRecord | undefined {
+  if (!hash) return undefined;
+  return (history ?? []).find((r) => r.hash === hash);
+}
+
+/** Closest built-in marker icon for an icon image/href name. */
+export function kmlIconForImageName(name: string): MarkerIconId {
+  const s = name.toLowerCase();
+  if (/crosshair|target|reticle|scope/.test(s)) return 'crosshair';
+  if (/shield|security|guard/.test(s)) return 'shield';
+  if (/eye|observ|recon|camera|view/.test(s)) return 'eye';
+  if (/flag|banner/.test(s)) return 'flag';
+  if (/radio|antenna|signal|tower|satellite|wifi/.test(s)) return 'radio';
+  if (/alert|warning|warn|hazard|danger|exclam/.test(s)) return 'alert';
+  return 'pin';
 }
 
 const VALID_CATEGORIES = new Set<GeoCategory>([
@@ -154,6 +216,14 @@ export function exportGeoToKml(params: {
     lines.push('        <outerBoundaryIs><LinearRing>');
     lines.push(`          <coordinates>${coords}</coordinates>`);
     lines.push('        </LinearRing></outerBoundaryIs>');
+    for (const hole of p.holes ?? []) {
+      if (hole.length < 3) continue;
+      const closedHole = [...hole, hole[0]!];
+      const holeCoords = closedHole.map(([lat, lng]) => `${lng.toFixed(6)},${lat.toFixed(6)},0`).join(' ');
+      lines.push('        <innerBoundaryIs><LinearRing>');
+      lines.push(`          <coordinates>${holeCoords}</coordinates>`);
+      lines.push('        </LinearRing></innerBoundaryIs>');
+    }
     lines.push('      </Polygon>');
     lines.push('    </Placemark>');
   }
@@ -204,21 +274,146 @@ function allDescendantsByLocalName(root: Element | Document, localName: string):
   return res;
 }
 
+function cleanText(raw: string, max = 2000): string {
+  return raw
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+/**
+ * Sanitizes a KML description: markup is flattened to plain text, scripts,
+ * styles, frames, forms and images (remote content) are dropped entirely,
+ * and only text remains. The result is stored as a plain note/description,
+ * never as HTML.
+ */
+export function sanitizeKmlDescription(raw: string): string {
+  if (!raw) return '';
+  try {
+    const frag = new DOMParser().parseFromString(`<div>${raw}</div>`, 'text/html');
+    frag.querySelectorAll('script, style, iframe, object, embed, form, link, meta, img, svg, math').forEach((n) => n.remove());
+    return cleanText(frag.body?.textContent || '', 2000);
+  } catch {
+    return cleanText(raw.replace(/<[^>]*>/g, ' '), 2000);
+  }
+}
+
 function readExtendedData(placemark: Element): Record<string, string> {
   const map: Record<string, string> = {};
-  for (const dataEl of allDescendantsByLocalName(placemark, 'Data')) {
+  const extEl =
+    Array.from(placemark.children).find((c) => c.localName === 'ExtendedData') ?? null;
+  const scope: Element = extEl ?? placemark;
+  for (const dataEl of allDescendantsByLocalName(scope, 'Data')) {
     const key = dataEl.getAttribute('name');
     if (!key) continue;
-    const val = directChildText(dataEl, 'value');
+    const val = cleanText(directChildText(dataEl, 'value') || dataEl.textContent || '', 500);
     if (val) map[key] = val;
+  }
+  for (const dataEl of allDescendantsByLocalName(scope, 'SimpleData')) {
+    const key = dataEl.getAttribute('name');
+    if (!key) continue;
+    const val = cleanText(dataEl.textContent || '', 500);
+    if (val && !(key in map)) map[key] = val;
   }
   return map;
 }
 
-/** Parses and validates KML text into TIU markers, routes, and polygons. */
-export function parseKmlText(xmlText: string): KmlImportResult | KmlImportError {
+/** Appends non-TIU ExtendedData entries as plain "key: value" lines. */
+function extendedDataLines(ext: Record<string, string>): string[] {
+  return Object.entries(ext)
+    .filter(([k]) => !k.startsWith('tiu_'))
+    .map(([k, v]) => `${k}: ${v}`);
+}
+
+function validDatePart(raw: string): string | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(raw.trim());
+  if (!m) return undefined;
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return undefined;
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+/** Event date from TimeStamp (<when>) or TimeSpan (<begin>/<end>). */
+function placemarkEventDate(placemark: Element): string | undefined {
+  const tsEl = Array.from(placemark.children).find((c) => c.localName === 'TimeStamp');
+  if (tsEl) {
+    const when = validDatePart(directChildText(tsEl, 'when'));
+    if (when) return when;
+  }
+  const spanEl = Array.from(placemark.children).find((c) => c.localName === 'TimeSpan');
+  if (spanEl) {
+    return (
+      validDatePart(directChildText(spanEl, 'begin')) ||
+      validDatePart(directChildText(spanEl, 'end'))
+    );
+  }
+  return undefined;
+}
+
+interface ResolvedKmlStyle {
+  iconColor?: string | undefined;
+  iconHref?: string | undefined;
+  iconScale?: number | undefined;
+  lineColor?: string | undefined;
+  polyColor?: string | undefined;
+}
+
+function parseStyleElement(styleEl: Element): ResolvedKmlStyle {
+  const out: ResolvedKmlStyle = {};
+  const iconEl = Array.from(styleEl.children).find((c) => c.localName === 'IconStyle');
+  if (iconEl) {
+    out.iconColor = kmlColorToHex(directChildText(iconEl, 'color'));
+    const href = directChildText(iconEl, 'href');
+    if (href) out.iconHref = href;
+    const scale = Number(directChildText(iconEl, 'scale'));
+    if (Number.isFinite(scale) && scale > 0) out.iconScale = scale;
+  }
+  const lineEl = Array.from(styleEl.children).find((c) => c.localName === 'LineStyle');
+  if (lineEl) out.lineColor = kmlColorToHex(directChildText(lineEl, 'color'));
+  const polyEl = Array.from(styleEl.children).find((c) => c.localName === 'PolyStyle');
+  if (polyEl) out.polyColor = kmlColorToHex(directChildText(polyEl, 'color'));
+  return out;
+}
+
+/** Normalizes a KMZ href for matching against archive entries. */
+function normalizeKmlHref(href: string): string {
+  let s = href.trim().split('#')[0]?.split('?')[0] ?? '';
+  try {
+    s = decodeURIComponent(s);
+  } catch {
+    // Keep the raw href when it is not valid URI encoding.
+  }
+  return s.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+}
+
+function isRemoteHref(href: string): boolean {
+  return /^https?:\/\//i.test(href.trim());
+}
+
+export interface ParseKmlOptions {
+  /** KMZ archive images keyed by normalized path (see normalizeKmlHref). */
+  images?: Map<string, KmlIconImage>;
+  /** Fallback name for an unnamed Document/folder (usually the file name). */
+  documentName?: string;
+}
+
+/**
+ * Parses and validates KML text into TIU markers, routes, polygons and
+ * GeoFolders, preserving the Document/Folder hierarchy. Never expands
+ * external entities: documents declaring <!ENTITY are rejected outright.
+ */
+export function parseKmlText(
+  xmlText: string,
+  options: ParseKmlOptions = {},
+): KmlImportResult | KmlImportError {
   const trimmed = xmlText.trim();
   if (!trimmed) return { ok: false, error: 'empty' };
+  if (trimmed.length > MAX_KML_TEXT_CHARS) return { ok: false, error: 'too_large' };
+  if (/<!ENTITY/i.test(trimmed)) {
+    return { ok: false, error: 'invalid_xml', detail: 'external entities are not allowed' };
+  }
 
   const parser = new DOMParser();
   const doc = parser.parseFromString(trimmed, 'application/xml');
@@ -232,70 +427,157 @@ export function parseKmlText(xmlText: string): KmlImportResult | KmlImportError 
     return { ok: false, error: 'not_kml' };
   }
 
-  // Build shared Style map (#id -> color)
-  const styleColors = new Map<string, string>();
+  // Shared styles by id, plus StyleMap normal-state resolution.
+  const styleById = new Map<string, ResolvedKmlStyle>();
   for (const styleEl of allDescendantsByLocalName(doc, 'Style')) {
     const id = styleEl.getAttribute('id');
+    if (id) styleById.set(id, parseStyleElement(styleEl));
+  }
+  const styleMapNormal = new Map<string, string>();
+  for (const mapEl of allDescendantsByLocalName(doc, 'StyleMap')) {
+    const id = mapEl.getAttribute('id');
     if (!id) continue;
-    const colorEl = firstDescendantByLocalName(styleEl, 'color');
-    const hex = kmlColorToHex(colorEl?.textContent);
-    if (hex) styleColors.set(`#${id}`, hex);
+    for (const pair of Array.from(mapEl.children).filter((c) => c.localName === 'Pair')) {
+      const key = directChildText(pair, 'key').toLowerCase();
+      const url = directChildText(pair, 'styleUrl');
+      if (url && (key === 'normal' || !styleMapNormal.has(id))) styleMapNormal.set(id, url);
+    }
+  }
+  function resolveStyleUrl(url: string, depth = 0): ResolvedKmlStyle {
+    if (depth > 3) return {};
+    const id = url.trim().replace(/^#/, '');
+    const viaMap = styleMapNormal.get(id);
+    if (viaMap) return resolveStyleUrl(viaMap, depth + 1);
+    return styleById.get(id) ?? {};
   }
 
-  const placemarks = allDescendantsByLocalName(doc, 'Placemark');
   const markers: MapBookmark[] = [];
   const routes: GeoRoute[] = [];
   const polygons: GeoPolygon[] = [];
+  const folders: GeoFolder[] = [];
+  const skipped: KmlSkippedItem[] = [];
   const warnings: string[] = [];
+  const markerIcons: KmlImportResult['markerIcons'] = [];
+  const imagesByKey = options.images ?? new Map<string, KmlIconImage>();
   const now = Date.now();
+  let featureCount = 0;
+  let folderSeq = 0;
 
-  placemarks.forEach((pm, idx) => {
-    const name = directChildText(pm, 'name') || `KML #${idx + 1}`;
-    const description = directChildText(pm, 'description');
+  function folderNameOf(el: Element, fallback: string): string {
+    return cleanText(directChildText(el, 'name'), 200) || fallback;
+  }
+
+  function recordSkipped(kind: KmlSkippedItem['kind'], el: Element) {
+    skipped.push({ kind, name: folderNameOf(el, kind) });
+  }
+
+  const usedImageKeys = new Set<string>();
+
+  function ringPoints(boundaryEl: Element | null): Array<[number, number]> {
+    if (!boundaryEl) return [];
+    const coordsEl = firstDescendantByLocalName(boundaryEl, 'coordinates');
+    const pts = parseCoordinateTuples(coordsEl?.textContent || '');
+    if (pts.length >= 4) {
+      const a = pts[0];
+      const z = pts[pts.length - 1];
+      if (a && z && Math.abs(a[0] - z[0]) < 1e-7 && Math.abs(a[1] - z[1]) < 1e-7) pts.pop();
+    }
+    return pts;
+  }
+
+  function processPlacemark(pm: Element, folderId: string | undefined) {
+    const name = cleanText(directChildText(pm, 'name'), 300) || `KML #${featureCount + 1}`;
+    if (featureCount >= MAX_KML_FEATURES) {
+      skipped.push({ kind: 'Placemark', name });
+      warnings.push(`${name}: skipped (feature limit ${MAX_KML_FEATURES})`);
+      return;
+    }
+    const description = sanitizeKmlDescription(directChildText(pm, 'description'));
     const ext = readExtendedData(pm);
+    const extLines = extendedDataLines(ext);
+    const eventDate = placemarkEventDate(pm);
     const rawCat = ext['tiu_category'] as GeoCategory | undefined;
     const category: GeoCategory = rawCat && VALID_CATEGORIES.has(rawCat) ? rawCat : 'general';
     const rawIcon = ext['tiu_icon'] as MarkerIconId | undefined;
-    const icon: MarkerIconId = rawIcon && VALID_ICONS.has(rawIcon) ? rawIcon : 'pin';
-    const iconSize = sanitizeMarkerSize(Number(ext['tiu_icon_size']));
     const rawStyle = ext['tiu_style'] as RouteLineStyle | undefined;
     const lineStyle: RouteLineStyle = rawStyle && VALID_STYLES.has(rawStyle) ? rawStyle : 'solid';
+    const tiuColor =
+      ext['tiu_color'] && /^#[0-9a-fA-F]{6}$/.test(ext['tiu_color']) ? ext['tiu_color'] : undefined;
 
-    const inlineColor = kmlColorToHex(firstDescendantByLocalName(pm, 'color')?.textContent);
     const styleUrl = directChildText(pm, 'styleUrl');
-    const color =
-      (ext['tiu_color'] && /^#[0-9a-fA-F]{6}$/.test(ext['tiu_color']) ? ext['tiu_color'] : undefined) ||
-      inlineColor ||
-      styleColors.get(styleUrl) ||
-      '#22d3ee';
+    const urlStyle = styleUrl ? resolveStyleUrl(styleUrl) : {};
+    const inlineStyleEl = Array.from(pm.children).find((c) => c.localName === 'Style');
+    const inlineStyle = inlineStyleEl ? parseStyleElement(inlineStyleEl) : {};
+    const style: ResolvedKmlStyle = {
+      iconColor: inlineStyle.iconColor ?? urlStyle.iconColor,
+      iconHref: inlineStyle.iconHref ?? urlStyle.iconHref,
+      iconScale: inlineStyle.iconScale ?? urlStyle.iconScale,
+      lineColor: inlineStyle.lineColor ?? urlStyle.lineColor,
+      polyColor: inlineStyle.polyColor ?? urlStyle.polyColor,
+    };
 
+    const folderProp = folderId ? { folderId } : {};
+    const noteText = [description, ...extLines].filter(Boolean).join('\n');
+    const datedDescription = [eventDate, description, ...extLines].filter(Boolean).join('\n');
     let handled = false;
+
+    if (firstDescendantByLocalName(pm, 'Model')) {
+      skipped.push({ kind: 'Model', name });
+    }
 
     for (const ptEl of allDescendantsByLocalName(pm, 'Point')) {
       const coordsEl = firstDescendantByLocalName(ptEl, 'coordinates');
       const pts = parseCoordinateTuples(coordsEl?.textContent || '');
       const first = pts[0];
-      if (first) {
-        markers.push({
-          id: uid('bm'),
-          name,
-          lat: first[0],
-          lng: first[1],
-          zoom: 12,
-          note: description,
-          category,
-          icon,
-          color,
-          ...(iconSize !== undefined ? { iconSize } : {}),
-          createdAt: now,
-          updatedAt: now,
-        });
-        handled = true;
-      } else {
+      if (!first) {
         warnings.push(`${name}: invalid Point coordinates`);
+        continue;
       }
+      const href = style.iconHref;
+      let icon: MarkerIconId =
+        rawIcon && VALID_ICONS.has(rawIcon) ? rawIcon : href ? kmlIconForImageName(href) : 'pin';
+      if (href && !rawIcon) icon = kmlIconForImageName(href);
+      const extSize = sanitizeMarkerSize(Number(ext['tiu_icon_size']));
+      const scaleSize =
+        style.iconScale !== undefined
+          ? sanitizeMarkerSize(Math.round(28 * style.iconScale))
+          : undefined;
+      const iconSize = extSize ?? scaleSize;
+      const markerId = uid('bm');
+      if (href && isRemoteHref(href)) {
+        warnings.push(`${name}: remote icon not loaded (${href.slice(0, 80)})`);
+      } else if (href) {
+        const key = normalizeKmlHref(href);
+        const image =
+          imagesByKey.get(key) ?? imagesByKey.get(key.split('/').pop() ?? '');
+        if (image) {
+          usedImageKeys.add(image.key);
+          markerIcons.push({ markerId, imageKey: image.key });
+        } else if (imagesByKey.size > 0) {
+          warnings.push(`${name}: icon image not found in archive (${href.slice(0, 80)})`);
+        }
+      }
+      markers.push({
+        id: markerId,
+        name,
+        lat: first[0],
+        lng: first[1],
+        zoom: 12,
+        note: noteText,
+        category,
+        icon,
+        color: tiuColor || style.iconColor || '#22d3ee',
+        ...(iconSize !== undefined ? { iconSize } : {}),
+        ...(eventDate ? { eventDate } : {}),
+        ...folderProp,
+        createdAt: now,
+        updatedAt: now,
+      });
+      featureCount += 1;
+      handled = true;
     }
 
+    const lineColor = tiuColor || style.lineColor || style.iconColor || '#22d3ee';
     for (const lsEl of allDescendantsByLocalName(pm, 'LineString')) {
       const coordsEl = firstDescendantByLocalName(lsEl, 'coordinates');
       const pts = parseCoordinateTuples(coordsEl?.textContent || '');
@@ -303,43 +585,44 @@ export function parseKmlText(xmlText: string): KmlImportResult | KmlImportError 
         routes.push({
           id: uid('rt'),
           name,
-          description,
+          description: datedDescription,
           category,
-          color,
+          color: lineColor,
           style: lineStyle,
           points: pts,
+          ...folderProp,
           createdAt: now,
           updatedAt: now,
         });
+        featureCount += 1;
         handled = true;
       } else {
         warnings.push(`${name}: LineString needs at least 2 valid coordinates`);
       }
     }
 
+    const polyColor = tiuColor || style.polyColor || style.lineColor || style.iconColor || '#22d3ee';
     for (const polyEl of allDescendantsByLocalName(pm, 'Polygon')) {
-      const outer = firstDescendantByLocalName(polyEl, 'outerBoundaryIs') ?? polyEl;
-      const coordsEl = firstDescendantByLocalName(outer, 'coordinates');
-      const pts = parseCoordinateTuples(coordsEl?.textContent || '');
-      // Strip closing duplicate vertex if present
-      if (pts.length >= 4) {
-        const a = pts[0];
-        const z = pts[pts.length - 1];
-        if (a && z && Math.abs(a[0] - z[0]) < 1e-7 && Math.abs(a[1] - z[1]) < 1e-7) {
-          pts.pop();
-        }
-      }
+      const pts = ringPoints(firstDescendantByLocalName(polyEl, 'outerBoundaryIs') ?? polyEl);
       if (pts.length >= 3) {
+        const holes: Array<Array<[number, number]>> = [];
+        for (const innerEl of allDescendantsByLocalName(polyEl, 'innerBoundaryIs')) {
+          const hole = ringPoints(innerEl);
+          if (hole.length >= 3 && holes.length < 100) holes.push(hole);
+        }
         polygons.push({
           id: uid('pg'),
           name,
-          description,
+          description: datedDescription,
           category,
-          color,
+          color: polyColor,
           points: pts,
+          ...(holes.length > 0 ? { holes } : {}),
+          ...folderProp,
           createdAt: now,
           updatedAt: now,
         });
+        featureCount += 1;
         handled = true;
       } else {
         warnings.push(`${name}: Polygon needs at least 3 valid coordinates`);
@@ -349,7 +632,66 @@ export function parseKmlText(xmlText: string): KmlImportResult | KmlImportError 
     if (!handled) {
       warnings.push(`${name}: unsupported or empty geometry`);
     }
-  });
+  }
+
+  function createKmlFolder(el: Element, parentId: string | undefined, fallback: string): string {
+    const id = uid('gf');
+    folders.push({
+      id,
+      name: folderNameOf(el, fallback),
+      ...(parentId ? { parentId } : {}),
+      createdAt: now,
+    });
+    return id;
+  }
+
+  function walkChildren(container: Element, parentFolderId: string | undefined) {
+    for (const child of Array.from(container.children)) {
+      switch (child.localName) {
+        case 'Document': {
+          const id = createKmlFolder(
+            child,
+            parentFolderId,
+            options.documentName || 'Document',
+          );
+          walkChildren(child, id);
+          break;
+        }
+        case 'Folder': {
+          folderSeq += 1;
+          const id = createKmlFolder(child, parentFolderId, `Folder ${folderSeq}`);
+          walkChildren(child, id);
+          break;
+        }
+        case 'Placemark':
+          processPlacemark(child, parentFolderId);
+          break;
+        case 'NetworkLink':
+          recordSkipped('NetworkLink', child);
+          break;
+        case 'GroundOverlay':
+          recordSkipped('GroundOverlay', child);
+          break;
+        case 'ScreenOverlay':
+          recordSkipped('ScreenOverlay', child);
+          break;
+        case 'Tour':
+          recordSkipped('Tour', child);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  walkChildren(root, undefined);
+  // Tours can also live as gx:Tour under Document; the walk above covers
+  // direct children, so also catch any nested tour elements by local name.
+  for (const tourEl of allDescendantsByLocalName(doc, 'Tour')) {
+    if (!skipped.some((s) => s.kind === 'Tour' && s.name === folderNameOf(tourEl, 'Tour'))) {
+      recordSkipped('Tour', tourEl);
+    }
+  }
 
   if (markers.length === 0 && routes.length === 0 && polygons.length === 0) {
     return warnings[0]
@@ -357,25 +699,97 @@ export function parseKmlText(xmlText: string): KmlImportResult | KmlImportError 
       : { ok: false, error: 'no_features' };
   }
 
-  return { ok: true, markers, routes, polygons, warnings };
+  return {
+    ok: true,
+    markers,
+    routes,
+    polygons,
+    folders,
+    skipped,
+    warnings,
+    summary: {
+      points: markers.length,
+      lines: routes.length,
+      zones: polygons.length,
+      folders: folders.length,
+    },
+    images: [
+      ...new Map(
+        [...imagesByKey.values()]
+          .filter((img) => usedImageKeys.has(img.key))
+          .map((img) => [img.key, img] as const),
+      ).values(),
+    ],
+    markerIcons,
+  };
 }
 
-/** Reads either a .kml text file or a .kmz archive and validates its contents. */
+function zipEntryUncompressedSize(entry: JSZip.JSZipObject): number | undefined {
+  const loose = entry as unknown as {
+    uncompressedSize?: number;
+    _data?: { uncompressedSize?: number };
+  };
+  const size = loose._data?.uncompressedSize ?? loose.uncompressedSize;
+  return typeof size === 'number' && Number.isFinite(size) ? size : undefined;
+}
+
+const KMZ_IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
+
+/**
+ * Reads either a .kml text file or a .kmz archive and validates its contents.
+ * KMZ safety limits: compressed size, entry count, total uncompressed size,
+ * per-image size/count are all capped before extraction (zip-bomb guard);
+ * the KML text itself is capped again in parseKmlText.
+ */
 export async function importKmlOrKmzFile(file: File): Promise<KmlImportResult | KmlImportError> {
+  if (file.size > MAX_KML_FILE_BYTES) return { ok: false, error: 'too_large' };
   const lower = file.name.toLowerCase();
   if (lower.endsWith('.kmz')) {
     try {
       const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      const entries = Object.values(zip.files).filter((f) => !f.dir);
+      if (entries.length > MAX_KMZ_ENTRIES) return { ok: false, error: 'too_large' };
+      let totalUncompressed = 0;
+      for (const entry of entries) {
+        const size = zipEntryUncompressedSize(entry);
+        if (size !== undefined) totalUncompressed += size;
+        if (totalUncompressed > MAX_KMZ_UNCOMPRESSED_BYTES) {
+          return { ok: false, error: 'too_large' };
+        }
+      }
       const kmlEntry =
         zip.file('doc.kml') ||
-        Object.values(zip.files).find((f) => !f.dir && f.name.toLowerCase().endsWith('.kml'));
+        entries.find((f) => f.name.toLowerCase().endsWith('.kml'));
       if (!kmlEntry) return { ok: false, error: 'invalid_kmz' };
+      const kmlSize = zipEntryUncompressedSize(kmlEntry);
+      if (kmlSize !== undefined && kmlSize > MAX_KML_TEXT_CHARS) {
+        return { ok: false, error: 'too_large' };
+      }
       const xml = await kmlEntry.async('text');
-      return parseKmlText(xml);
+      if (xml.length > MAX_KML_TEXT_CHARS) return { ok: false, error: 'too_large' };
+
+      const images = new Map<string, KmlIconImage>();
+      for (const entry of entries) {
+        if (images.size >= MAX_KMZ_IMAGES) break;
+        const ext = entry.name.split('.').pop()?.toLowerCase() ?? '';
+        if (!KMZ_IMAGE_EXTENSIONS.has(ext)) continue;
+        const size = zipEntryUncompressedSize(entry);
+        if (size !== undefined && size > MAX_KMZ_IMAGE_BYTES) continue;
+        const blob = await entry.async('blob');
+        if (blob.size === 0 || blob.size > MAX_KMZ_IMAGE_BYTES) continue;
+        const key = normalizeKmlHref(entry.name);
+        const name = entry.name.split('/').pop() || entry.name;
+        images.set(key, { key, name, blob });
+        // Also index by bare filename so hrefs like "icon.png" match "images/icon.png".
+        const base = entry.name.split('/').pop()?.toLowerCase();
+        if (base && base !== key) images.set(base, { key, name, blob });
+      }
+      return parseKmlText(xml, { images, documentName: file.name.replace(/\.kmz$/i, '') });
     } catch {
       return { ok: false, error: 'invalid_kmz' };
     }
   }
   const xml = await file.text();
-  return parseKmlText(xml);
+  if (xml.length > MAX_KML_TEXT_CHARS) return { ok: false, error: 'too_large' };
+  return parseKmlText(xml, { documentName: file.name.replace(/\.kml$/i, '') });
 }
