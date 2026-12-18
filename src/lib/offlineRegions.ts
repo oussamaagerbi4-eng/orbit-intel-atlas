@@ -28,11 +28,22 @@ export interface OfflineRegionMeta {
   bounds: [number, number, number, number];
   visible: boolean;
   importedAt: number;
+  /** "vector" (default for older records) or raster satellite imagery. */
+  kind?: "vector" | "raster";
+  /** Raster opacity 0..1 (satellite layer); absent = fully opaque. */
+  opacity?: number;
 }
 
 export const REGION_ATTRIBUTION = "© OpenStreetMap contributors · Protomaps (ODbL)";
 
-export type RegionImportFailure = "not-pmtiles" | "raster" | "invalid-header";
+export const SATELLITE_ATTRIBUTION =
+  "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)";
+
+export function isRasterRegion(meta: OfflineRegionMeta): boolean {
+  return meta.kind === "raster";
+}
+
+export type RegionImportFailure = "not-pmtiles" | "raster" | "vector" | "invalid-header";
 
 export class RegionImportError extends Error {
   readonly reason: RegionImportFailure;
@@ -97,7 +108,10 @@ export interface RegionImportFile {
   arrayBuffer: () => Promise<ArrayBuffer>;
 }
 
-export async function importRegionFile(file: RegionImportFile): Promise<OfflineRegionMeta> {
+async function importRegionKind(
+  file: RegionImportFile,
+  kind: "vector" | "raster",
+): Promise<OfflineRegionMeta> {
   const fileName = file.name ?? "region.pmtiles";
   if (!fileName.toLowerCase().endsWith(".pmtiles") || file.size === 0) {
     throw new RegionImportError("not-pmtiles", "not a .pmtiles file");
@@ -112,11 +126,26 @@ export async function importRegionFile(file: RegionImportFile): Promise<OfflineR
   if (header.specVersion !== 3) {
     throw new RegionImportError("not-pmtiles", `unsupported PMTiles spec v${header.specVersion}`);
   }
-  if (header.tileType !== TileType.Mvt && header.tileType !== TileType.Mlt) {
+  const isVector = header.tileType === TileType.Mvt || header.tileType === TileType.Mlt;
+  if (kind === "vector" && !isVector) {
     throw new RegionImportError(
       "raster",
       "raster PMTiles are not supported; import a vector archive",
     );
+  }
+  if (kind === "raster" && isVector) {
+    throw new RegionImportError(
+      "vector",
+      "vector PMTiles are not supported here; import a raster satellite archive",
+    );
+  }
+  if (
+    kind === "raster" &&
+    header.tileType !== TileType.Png &&
+    header.tileType !== TileType.Jpeg &&
+    header.tileType !== TileType.Webp
+  ) {
+    throw new RegionImportError("raster", "unsupported raster tile type");
   }
   const boundsValid =
     Number.isFinite(header.minLon) &&
@@ -153,6 +182,8 @@ export async function importRegionFile(file: RegionImportFile): Promise<OfflineR
     bounds: [header.minLon, header.minLat, header.maxLon, header.maxLat],
     visible: true,
     importedAt: Date.now(),
+    kind,
+    ...(kind === "raster" ? { opacity: 1 } : {}),
   };
   const db = await getRegionsDB();
   const tx = db.transaction(["regions", "blobs"], "readwrite");
@@ -166,6 +197,16 @@ export async function importRegionFile(file: RegionImportFile): Promise<OfflineR
     .catch(() => undefined);
   await tx.done;
   return meta;
+}
+
+/** Imports a vector PMTiles region (existing behavior). */
+export function importRegionFile(file: RegionImportFile): Promise<OfflineRegionMeta> {
+  return importRegionKind(file, "vector");
+}
+
+/** Imports a raster satellite PMTiles archive (e.g. Sentinel-2 cloudless). */
+export function importSatelliteFile(file: RegionImportFile): Promise<OfflineRegionMeta> {
+  return importRegionKind(file, "raster");
 }
 
 /** All imported regions, oldest import first. */
@@ -202,6 +243,14 @@ export async function deleteRegion(id: string): Promise<void> {
     .catch(() => undefined);
   await tx.done;
   pmtilesCache.delete(id);
+}
+
+export async function setRegionOpacity(id: string, opacity: number): Promise<void> {
+  const db = await getRegionsDB();
+  const meta = await db.get("regions", id);
+  if (!meta) return;
+  const clamped = Math.min(1, Math.max(0, opacity));
+  await db.put("regions", { ...meta, kind: "raster", opacity: Math.round(clamped * 100) / 100 });
 }
 
 export async function setRegionVisible(id: string, visible: boolean): Promise<void> {
@@ -259,7 +308,7 @@ export function boundsContainPoint(
  */
 export function sortRegionsForStacking(regions: OfflineRegionMeta[]): OfflineRegionMeta[] {
   return regions
-    .filter((r) => r.visible)
+    .filter((r) => r.visible && !isRasterRegion(r))
     .slice()
     .sort(
       (a, b) =>

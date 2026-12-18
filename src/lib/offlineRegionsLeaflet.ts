@@ -6,8 +6,12 @@ import {
   type LabelRule,
 } from "protomaps-leaflet";
 import { namedFlavor } from "@protomaps/basemaps";
-import type { PMTiles } from "pmtiles";
-import { REGION_ATTRIBUTION, type OfflineRegionMeta } from "./offlineRegions";
+import { TileType, type PMTiles } from "pmtiles";
+import {
+  REGION_ATTRIBUTION,
+  SATELLITE_ATTRIBUTION,
+  type OfflineRegionMeta,
+} from "./offlineRegions";
 // Bundled variable fonts (no network): Latin + Arabic label coverage for the
 // canvas renderer. families: "Noto Sans Variable", "Noto Sans Arabic Variable".
 import "@fontsource-variable/noto-sans";
@@ -108,6 +112,112 @@ export function setRegionLeafletSymbolsVisible(layer: RegionLeafletLayerLike, sh
   layer.labelRules = show ? original : original.map((r) => ({ ...r, visible: false }));
   layer.clearLayout();
   layer.rerenderTiles();
+}
+
+const SATELLITE_TILE_MIME: Record<number, string> = {
+  [TileType.Png]: "image/png",
+  [TileType.Jpeg]: "image/jpeg",
+  [TileType.Webp]: "image/webp",
+  [TileType.Avif]: "image/avif",
+};
+
+interface SatelliteLayerInternals {
+  _satPmtiles?: PMTiles;
+  _satMaxZoom?: number;
+  _satHeader?: Promise<{ tileType?: number } | null>;
+  regionId?: string;
+}
+
+/**
+ * Raster satellite GridLayer over a PMTiles archive. Above the archive's
+ * max zoom it overzooms smoothly: the ancestor tile is fetched and the
+ * matching quadrant is drawn into this tile's canvas (soft imagery, which
+ * the app flags with a "limited detail" notice). Tiles are real
+ * <canvas class="leaflet-tile"> elements, so map-report capture stitches
+ * them like the vector region canvases.
+ */
+const SatelliteTileLayer = L.GridLayer?.extend({
+  createTile(
+    coords: { x: number; y: number; z: number },
+    done: (error: Error | null, tile: HTMLCanvasElement) => void,
+  ): HTMLCanvasElement {
+    const self = this as unknown as SatelliteLayerInternals;
+    const tile = document.createElement("canvas");
+    tile.width = 256;
+    tile.height = 256;
+    tile.className = "leaflet-tile";
+    const pmtiles = self._satPmtiles;
+    const maxZoom = self._satMaxZoom ?? coords.z;
+    if (!pmtiles) {
+      done(null, tile);
+      return tile;
+    }
+    const shift = Math.max(0, coords.z - maxZoom);
+    const z = coords.z - shift;
+    const nx = coords.x >> shift;
+    const ny = coords.y >> shift;
+    void Promise.all([pmtiles.getZxy(z, nx, ny), self._satHeader ?? Promise.resolve(null)])
+      .then(([res, header]) => {
+        if (!res?.data) {
+          done(null, tile);
+          return;
+        }
+        const blob = new Blob([res.data], {
+          type: SATELLITE_TILE_MIME[header?.tileType ?? TileType.Jpeg] ?? "image/jpeg",
+        });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          try {
+            const ctx = tile.getContext("2d");
+            const sector = 1 << shift;
+            const srcSize = 256 / sector;
+            const sx = (coords.x & (sector - 1)) * srcSize;
+            const sy = (coords.y & (sector - 1)) * srcSize;
+            ctx?.drawImage(img, sx, sy, srcSize, srcSize, 0, 0, 256, 256);
+          } catch {
+            /* tainted/failed draw leaves an empty tile */
+          }
+          URL.revokeObjectURL(url);
+          done(null, tile);
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          done(null, tile);
+        };
+        img.src = url;
+      })
+      .catch(() => done(null, tile));
+    return tile;
+  },
+});
+
+/** Creates one satellite raster Leaflet layer (not yet added to a map). */
+export function createSatelliteLeafletLayer(
+  meta: OfflineRegionMeta,
+  pmtiles: PMTiles,
+  opts: { opacity: number },
+): L.GridLayer & SatelliteLayerInternals {
+  if (!SatelliteTileLayer) throw new Error("Leaflet GridLayer unavailable");
+  const LayerCtor = SatelliteTileLayer as unknown as new (
+    options: Record<string, unknown>,
+  ) => L.GridLayer & SatelliteLayerInternals;
+  const layer = new LayerCtor({
+    tileSize: 256,
+    minZoom: meta.minZoom,
+    maxZoom: 22,
+    opacity: opts.opacity,
+    attribution: SATELLITE_ATTRIBUTION,
+    bounds: [
+      [meta.bounds[1], meta.bounds[0]],
+      [meta.bounds[3], meta.bounds[2]],
+    ],
+  });
+  layer._satPmtiles = pmtiles;
+  layer._satMaxZoom = meta.maxZoom;
+  layer._satHeader = pmtiles.getHeader().catch(() => null);
+  layer.regionId = meta.id;
+  return layer;
 }
 
 /**

@@ -589,6 +589,14 @@ const ar = {
   regionImported: "تم استيراد المنطقة",
   regionImportFailed: "تعذّر استيراد الملف — ملف PMTiles متجه صالح مطلوب",
   regionImportRaster: "هذا الملف PMTiles نقطي — يُقبل فقط الشكل المتجه (vector)",
+  satelliteTitle: "الأقمار الصناعية (دون اتصال)",
+  satelliteHint:
+    "صور الأقمار الصناعية النقطية PMTiles (Sentinel-2) فوق الخريطة القياسية، مع شفافية قابلة للتعديل وتعمل جنباً إلى جنب مع المناطق المتجهة.",
+  importSatellite: "استيراد الأقمار الصناعية .pmtiles",
+  satelliteOpacity: "الشفافية",
+  satelliteOverzoomNotice: "تفاصيل محدودة (صور 10 م)",
+  satelliteEmpty: "لا توجد طبقة أقمار صناعية مستوردة بعد.",
+  satelliteImportFailed: "تعذّر استيراد ملف الأقمار الصناعية — ملف PMTiles نقطي صالح مطلوب",
 };
 
 const fr: typeof ar = {
@@ -1198,6 +1206,15 @@ const fr: typeof ar = {
   regionImported: "Région importée",
   regionImportFailed: "Échec de l’import — un fichier PMTiles vectoriel valide est requis",
   regionImportRaster: "Ce fichier PMTiles est en raster — seul le format vectoriel est accepté",
+  satelliteTitle: "Satellite (hors ligne)",
+  satelliteHint:
+    "Imagerie satellite PMTiles raster (Sentinel-2) au-dessus de la carte standard, avec opacité réglable, fonctionnant avec les régions vectorielles.",
+  importSatellite: "Importer le satellite .pmtiles",
+  satelliteOpacity: "Opacité",
+  satelliteOverzoomNotice: "Détail limité (imagerie 10 m)",
+  satelliteEmpty: "Aucune couche satellite importée pour le moment.",
+  satelliteImportFailed:
+    "Échec de l’import satellite — un fichier PMTiles raster valide est requis",
 };
 
 export const translations: Record<Lang, typeof ar> = { ar, fr };
