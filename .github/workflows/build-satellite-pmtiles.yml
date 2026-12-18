@@ -390,7 +390,7 @@ jobs:
             OUT="${mb%.mbtiles}.pmtiles"
             "$PMTILES_BIN" convert "$mb" "$OUT"
             ls -lh "$OUT"
-            echo "- `$OUT`: $(stat -c%s "$OUT") bytes ($(du -h "$OUT" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+            echo "- $OUT: $(stat -c%s "$OUT") bytes ($(du -h "$OUT" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
           done
           echo "License: CC BY-NC-SA 4.0 — non-commercial use only" >> "$GITHUB_STEP_SUMMARY"
           echo "Attribution: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data ${YEAR})" >> "$GITHUB_STEP_SUMMARY"
@@ -402,44 +402,46 @@ jobs:
           YEAR: ${{ inputs.year }}
         run: |
           set -euo pipefail
+          cat > /tmp/check_satellite_meta.py <<'PY'
+          import os, sqlite3, sys
+          year = os.environ["YEAR"]
+          meta = dict(sqlite3.connect(os.environ["MB"]).execute("SELECT name, value FROM metadata"))
+          expected_attribution = (
+              "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH "
+              f"(Contains modified Copernicus Sentinel data {year})"
+          )
+          if meta.get("license") != "CC BY-NC-SA 4.0":
+              sys.exit(f"license mismatch: {meta.get('license')!r} != CC BY-NC-SA 4.0")
+          if meta.get("year") != year:
+              sys.exit(f"year mismatch: {meta.get('year')!r} != {year!r}")
+          if meta.get("attribution") != expected_attribution:
+              sys.exit(f"attribution mismatch: {meta.get('attribution')!r} != {expected_attribution!r}")
+          print(f"OK: license/year/attribution metadata for {year}")
+          PY
+          cat > /tmp/check_satellite_header.py <<'PY'
+          import json, os, sqlite3, sys
+          base = os.environ["BASE"]
+          h = json.load(open(f"header-{base}.json"))
+          minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
+          if h["minzoom"] != minz or h["maxzoom"] != maxz:
+              sys.exit(f"[{base}] zoom mismatch: header z{h['minzoom']}-{h['maxzoom']} != requested z{minz}-{maxz}")
+          if str(h["tile_type"]).lower() not in ("jpeg", "png", "webp", "jpg"):
+              sys.exit(f"[{base}] expected raster tiles, got tile_type={h['tile_type']!r}")
+          bounds = dict(sqlite3.connect(f"{base}.mbtiles").execute("SELECT name, value FROM metadata"))["bounds"]
+          west, south, east, north = (float(v) for v in bounds.split(","))
+          hw, hs, he, hn = h["bounds"]
+          if not (hw <= west + 1e-6 and hs <= south + 1e-6
+                  and he >= east - 1e-6 and hn >= north - 1e-6):
+              sys.exit(f"[{base}] header bounds {hw},{hs},{he},{hn} do not cover requested bbox {bounds}")
+          print(f"[{base}] OK: raster z{minz}-{maxz}, bounds cover requested bbox")
+          PY
           for OUT in satellite-*.pmtiles; do
             echo "== verifying $OUT =="
             "$PMTILES_BIN" verify "$OUT"
             BASE="${OUT%.pmtiles}"
-            YEAR="${YEAR}" MB="$BASE.mbtiles" python3 - <<'PY'
-            import os, sqlite3, sys
-            year = os.environ["YEAR"]
-            meta = dict(sqlite3.connect(os.environ["MB"]).execute("SELECT name, value FROM metadata"))
-            expected_attribution = (
-                "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH "
-                f"(Contains modified Copernicus Sentinel data {year})"
-            )
-            if meta.get("license") != "CC BY-NC-SA 4.0":
-                sys.exit(f"license mismatch: {meta.get('license')!r} != CC BY-NC-SA 4.0")
-            if meta.get("year") != year:
-                sys.exit(f"year mismatch: {meta.get('year')!r} != {year!r}")
-            if meta.get("attribution") != expected_attribution:
-                sys.exit(f"attribution mismatch: {meta.get('attribution')!r} != {expected_attribution!r}")
-            print(f"OK: license/year/attribution metadata for {year}")
-            PY
+            YEAR="${YEAR}" MB="$BASE.mbtiles" python3 /tmp/check_satellite_meta.py
             "$PMTILES_BIN" show "$OUT" --header-json > "header-${BASE}.json"
-            BASE="$BASE" python3 - <<'PY'
-            import json, os, sqlite3, sys
-            base = os.environ["BASE"]
-            h = json.load(open(f"header-{base}.json"))
-            minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
-            if h["minzoom"] != minz or h["maxzoom"] != maxz:
-                sys.exit(f"[{base}] zoom mismatch: header z{h['minzoom']}-{h['maxzoom']} != requested z{minz}-{maxz}")
-            if str(h["tile_type"]).lower() not in ("jpeg", "png", "webp", "jpg"):
-                sys.exit(f"[{base}] expected raster tiles, got tile_type={h['tile_type']!r}")
-            bounds = dict(sqlite3.connect(f"{base}.mbtiles").execute("SELECT name, value FROM metadata"))["bounds"]
-            west, south, east, north = (float(v) for v in bounds.split(","))
-            hw, hs, he, hn = h["bounds"]
-            if not (hw <= west + 1e-6 and hs <= south + 1e-6
-                    and he >= east - 1e-6 and hn >= north - 1e-6):
-                sys.exit(f"[{base}] header bounds {hw},{hs},{he},{hn} do not cover requested bbox {bounds}")
-            print(f"[{base}] OK: raster z{minz}-{maxz}, bounds cover requested bbox")
-            PY
+            BASE="$BASE" python3 /tmp/check_satellite_header.py
           done
 
       - name: Upload satellite artifact
