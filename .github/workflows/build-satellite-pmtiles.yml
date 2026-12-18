@@ -2,16 +2,20 @@ name: Build satellite raster PMTiles
 
 # Manual run: Actions tab -> "Build satellite raster PMTiles" -> Run workflow,
 # then fill west/south/east/north and maxzoom (default 13). The job downloads
-# raster tiles from the free EOX Sentinel-2 cloudless WMTS layer
-# (CC BY 4.0; the 2016 layer was retired by EOX — 2017 is the earliest year
-# still served — so the year input defaults to 2017), packs them into one
-# PMTiles archive, verifies it, reports its size, and uploads it as the
+# raster tiles from the EOX Sentinel-2 cloudless WMTS layer, packs them into
+# one PMTiles archive, verifies it, reports its size, and uploads it as the
 # artifact `satellite-<name>` containing `satellite-<name>.pmtiles`.
 #
 # Downloads are polite: at most 2 concurrent requests, a delay between
-# requests, and exponential-backoff retries.-tile size is 256px JPEG.
-# Attribution (required): Sentinel-2 cloudless - https://s2maps.eu by EOX
-# IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)
+# requests, and exponential-backoff retries. Tile size is 256px JPEG.
+#
+# License by year: 2018 and later are CC BY-NC-SA 4.0 (non-commercial use
+# only). The 2016 and 2017 layers are REJECTED here (retired by EOX and no
+# longer served under a compliant attribution). Required attribution:
+# EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH
+# (Contains modified Copernicus Sentinel data <year>) — the year is always
+# the archive's own year, never hard-coded. License, year and attribution
+# are stored in the PMTiles metadata.
 on:
   workflow_dispatch:
     inputs:
@@ -51,10 +55,10 @@ on:
         type: string
         default: "13"
       year:
-        description: "Sentinel-2 cloudless year (2017 is the earliest still served by EOX)"
+        description: "Sentinel-2 cloudless year (2018 or later; CC BY-NC-SA 4.0). 2016/2017 are rejected"
         required: true
         type: string
-        default: "2017"
+        default: "2023"
 
 permissions:
   contents: read
@@ -110,6 +114,11 @@ jobs:
           year = os.environ["YEAR"].strip()
           if not re.fullmatch(r"\d{4}", year):
               sys.exit(f"invalid year: {year!r}")
+          if int(year) < 2018:
+              sys.exit(
+                  f"year {year} rejected: Sentinel-2 cloudless 2016/2017 are retired "
+                  "and must not be used; 2018+ is CC BY-NC-SA 4.0"
+              )
           print(f"satellite {name}: bbox {west},{south},{east},{north} z{os.environ['MINZOOM']}-{os.environ['MAXZOOM']} year {year}")
           PY
 
@@ -231,7 +240,9 @@ jobs:
               "bounds": f"{west},{south},{east},{north}",
               "minzoom": str(minz),
               "maxzoom": str(maxz),
-              "attribution": "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)",
+              "license": "CC BY-NC-SA 4.0",
+              "year": year,
+              "attribution": f"EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data {year})",
           }
           con.executemany("INSERT INTO metadata VALUES (?,?)", meta.items())
           con.commit()
@@ -245,6 +256,7 @@ jobs:
       - name: Convert MBTiles to PMTiles and report size
         env:
           SAT_NAME: ${{ inputs.name }}
+          YEAR: ${{ inputs.year }}
         run: |
           set -euo pipefail
           OUT="satellite-${SAT_NAME}.pmtiles"
@@ -253,6 +265,8 @@ jobs:
           echo "SATELLITE_PMTILES_SIZE_BYTES=$(stat -c%s "$OUT")" >> "$GITHUB_STEP_SUMMARY"
           echo "### Satellite PMTiles size" >> "$GITHUB_STEP_SUMMARY"
           echo "`$OUT`: $(stat -c%s "$OUT") bytes ($(du -h "$OUT" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+          echo "License: CC BY-NC-SA 4.0 — non-commercial use only" >> "$GITHUB_STEP_SUMMARY"
+          echo "Attribution: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data ${YEAR})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify archive (zooms, bounds, raster type)
         env:
@@ -263,10 +277,27 @@ jobs:
           NORTH: ${{ inputs.north }}
           MINZOOM: ${{ inputs.minzoom }}
           MAXZOOM: ${{ inputs.maxzoom }}
+          YEAR: ${{ inputs.year }}
         run: |
           set -euo pipefail
           OUT="satellite-${SAT_NAME}.pmtiles"
           "$PMTILES_BIN" verify "$OUT"
+          YEAR="${YEAR}" python3 - <<'PY'
+          import os, sqlite3, sys
+          year = os.environ["YEAR"]
+          meta = dict(sqlite3.connect(f"satellite-{os.environ['SAT_NAME']}.mbtiles").execute("SELECT name, value FROM metadata"))
+          expected_attribution = (
+              "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH "
+              f"(Contains modified Copernicus Sentinel data {year})"
+          )
+          if meta.get("license") != "CC BY-NC-SA 4.0":
+              sys.exit(f"license mismatch: {meta.get('license')!r} != CC BY-NC-SA 4.0")
+          if meta.get("year") != year:
+              sys.exit(f"year mismatch: {meta.get('year')!r} != {year!r}")
+          if meta.get("attribution") != expected_attribution:
+              sys.exit(f"attribution mismatch: {meta.get('attribution')!r} != {expected_attribution!r}")
+          print(f"OK: license/year/attribution metadata for {year}")
+          PY
           "$PMTILES_BIN" show "$OUT" --header-json > header.json
           python3 - <<'PY'
           import json, os, sys
