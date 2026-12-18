@@ -1,5 +1,7 @@
 import "fake-indexeddb/auto";
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -48,6 +50,7 @@ interface FixtureOpts {
   year?: number;
   license?: string;
   attribution?: string;
+  format?: string;
 }
 
 /** Minimal valid PMTiles v3 archive with a single dummy tile (no compression). */
@@ -71,6 +74,7 @@ function makePmtilesBytes(opts: FixtureOpts = {}): Uint8Array {
       ...(opts.year !== undefined ? { year: opts.year } : {}),
       ...(opts.license ? { license: opts.license } : {}),
       ...(opts.attribution ? { attribution: opts.attribution } : {}),
+      ...(opts.format ? { format: opts.format } : {}),
     }),
   );
   const header = new Uint8Array(127);
@@ -231,6 +235,53 @@ describe("region import/store", () => {
     ).rejects.toMatchObject({ reason: "unsupported-year" });
   });
 
+  it("accepts tile_type UNKNOWN only with trusted raster metadata; rejects vector and untrusted archives", async () => {
+    const trusted = {
+      tileType: 0,
+      format: "jpeg",
+      license: "CC BY-NC-SA 4.0",
+      year: 2023,
+      attribution: satelliteAttributionForYear(2023),
+    };
+    const imported = await importSatelliteFile(
+      regionFile(trusted, "satellite-unknown-trusted.pmtiles"),
+    );
+    expect(imported.kind).toBe("raster");
+    expect(imported.license).toBe("CC BY-NC-SA 4.0");
+    expect(imported.year).toBe(2023);
+
+    // UNKNOWN without metadata, or with incomplete/untrusted metadata.
+    await expect(
+      importSatelliteFile(regionFile({ tileType: 0 }, "satellite-unknown-bare.pmtiles")),
+    ).rejects.toMatchObject({ reason: "raster" });
+    await expect(
+      importSatelliteFile(
+        regionFile(
+          {
+            tileType: 0,
+            format: "jpeg",
+            year: 2023,
+            attribution: satelliteAttributionForYear(2023),
+          },
+          "satellite-unknown-nolicense.pmtiles",
+        ),
+      ),
+    ).rejects.toMatchObject({ reason: "raster" });
+    await expect(
+      importSatelliteFile(
+        regionFile(
+          { ...trusted, attribution: satelliteAttributionForYear(2024) },
+          "satellite-unknown-wrongattribution.pmtiles",
+        ),
+      ),
+    ).rejects.toMatchObject({ reason: "raster" });
+
+    // Vector tiles are rejected for satellite import even with raster-looking metadata.
+    await expect(
+      importSatelliteFile(regionFile({ ...trusted, tileType: 1 }, "satellite-mvt.pmtiles")),
+    ).rejects.toMatchObject({ reason: "vector" });
+  });
+
   it("visibility toggles persist and deletion removes meta + blob", async () => {
     const imported = await importRegionFile(regionFile({}, "region-toggle.pmtiles"));
     await setRegionVisible(imported.id, false);
@@ -241,6 +292,43 @@ describe("region import/store", () => {
     expect((await listRegions()).some((r) => r.id === imported.id)).toBe(false);
     expect(await getRegionBlob(imported.id)).toBeNull();
   });
+
+  const satelliteDir = resolve(process.cwd(), "satellite-pmtiles");
+  const kasserinePath = resolve(satelliteDir, "satellite-kasserine.pmtiles");
+  const bizertePath = resolve(satelliteDir, "satellite-bizerte.pmtiles");
+  it.skipIf(!existsSync(kasserinePath) || !existsSync(bizertePath))(
+    "imports the real Kasserine/Bizerte satellite archives (tile_type UNKNOWN + trusted metadata)",
+    async () => {
+      const expectedAttribution = satelliteAttributionForYear(2023);
+      const cases = [
+        {
+          path: kasserinePath,
+          name: "satellite-kasserine.pmtiles",
+          bounds: [8.2452, 34.6274, 9.3394, 35.7909],
+        },
+        {
+          path: bizertePath,
+          name: "satellite-bizerte.pmtiles",
+          bounds: [8.8986, 36.7234, 10.2815, 37.5423],
+        },
+      ];
+      for (const c of cases) {
+        const bytes = readFileSync(c.path);
+        const file = new NodeFile([bytes], c.name) as unknown as File;
+        const imported = await importSatelliteFile(file);
+        expect(imported.kind).toBe("raster");
+        expect(imported.license).toBe("CC BY-NC-SA 4.0");
+        expect(imported.year).toBe(2023);
+        expect(imported.attribution).toBe(expectedAttribution);
+        expect(imported.minZoom).toBe(0);
+        expect(imported.maxZoom).toBe(13);
+        expect(imported.sizeBytes).toBe(bytes.length);
+        imported.bounds.forEach((v, i) => expect(v).toBeCloseTo(c.bounds[i]!, 3));
+        expect((await getRegionBlob(imported.id))?.size).toBe(bytes.length);
+        await deleteRegion(imported.id);
+      }
+    },
+  );
 });
 
 describe("stacking and symbol rules", () => {

@@ -165,7 +165,8 @@ async function importRegionKind(
     kind === "raster" &&
     header.tileType !== TileType.Png &&
     header.tileType !== TileType.Jpeg &&
-    header.tileType !== TileType.Webp
+    header.tileType !== TileType.Webp &&
+    header.tileType !== TileType.Unknown
   ) {
     throw new RegionImportError("raster", "unsupported raster tile type");
   }
@@ -195,6 +196,7 @@ async function importRegionKind(
       license?: unknown;
       year?: unknown;
       attribution?: unknown;
+      format?: unknown;
     };
     if (typeof metadata.name === "string" && metadata.name.trim())
       metadataName = metadata.name.trim();
@@ -220,6 +222,26 @@ async function importRegionKind(
           "unsupported-year",
           "Sentinel-2 cloudless 2016/2017 archives are not supported; import a 2018+ (CC BY-NC-SA 4.0) archive",
         );
+      }
+      // Some converters leave tile_type UNKNOWN (0) for JPEG archives
+      // (go-pmtiles from MBTiles). Accept UNKNOWN only when the archive
+      // metadata positively proves a trusted raster satellite source:
+      // raster format + CC BY-NC-SA 4.0 license + a 2018+ year whose
+      // attribution matches that exact year.
+      if (header.tileType === TileType.Unknown) {
+        const format =
+          typeof metadata.format === "string" ? metadata.format.trim().toLowerCase() : "";
+        const trusted =
+          (format === "jpeg" || format === "jpg" || format === "png" || format === "webp") &&
+          satelliteLicense === SATELLITE_LICENSE &&
+          satelliteYear !== undefined &&
+          satelliteAttribution === satelliteAttributionForYear(satelliteYear);
+        if (!trusted) {
+          throw new RegionImportError(
+            "raster",
+            "unknown tile type without trusted satellite metadata (format/license/year/attribution)",
+          );
+        }
       }
     }
   } catch (err) {
