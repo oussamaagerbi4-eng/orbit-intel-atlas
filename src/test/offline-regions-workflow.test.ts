@@ -70,6 +70,16 @@ describe("build-satellite-pmtiles workflow license rules", () => {
     expect(satelliteYaml).toContain("if-no-files-found: error");
   });
 
+  it("verifies raster type from mbtiles format (empty tile_type ok for JPEG) and rejects mvt", () => {
+    // Run 50342239569: go-pmtiles reports tile_type='' for JPEG archives.
+    expect(satelliteYaml).toContain('fmt not in ("jpeg", "jpg", "png", "webp")');
+    expect(satelliteYaml).toContain('tile_type in ("mvt", "1")');
+    expect(satelliteYaml).toContain('fmt in ("mvt", "vector")');
+    expect(satelliteYaml).not.toContain(
+      'str(h["tile_type"]).lower() not in ("jpeg", "png", "webp", "jpg")',
+    );
+  });
+
   it("supports governorates mode from exact geoBoundaries ADM1 polygons", () => {
     expect(satelliteYaml).toContain("mode:");
     expect(satelliteYaml).toContain("- governorates");
