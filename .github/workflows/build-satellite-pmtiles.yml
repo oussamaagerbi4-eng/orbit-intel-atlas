@@ -1,0 +1,294 @@
+name: Build satellite raster PMTiles
+
+# Manual run: Actions tab -> "Build satellite raster PMTiles" -> Run workflow,
+# then fill west/south/east/north and maxzoom (default 13). The job downloads
+# raster tiles from the free EOX Sentinel-2 cloudless WMTS layer
+# (CC BY 4.0; the 2016 layer was retired by EOX — 2017 is the earliest year
+# still served — so the year input defaults to 2017), packs them into one
+# PMTiles archive, verifies it, reports its size, and uploads it as the
+# artifact `satellite-<name>` containing `satellite-<name>.pmtiles`.
+#
+# Downloads are polite: at most 2 concurrent requests, a delay between
+# requests, and exponential-backoff retries.-tile size is 256px JPEG.
+# Attribution (required): Sentinel-2 cloudless - https://s2maps.eu by EOX
+# IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Archive name (lowercase letters, digits, -, _). File becomes satellite-<name>.pmtiles"
+        required: true
+        type: string
+        default: "tunisia"
+      west:
+        description: "West longitude (decimal degrees, -180..180)"
+        required: true
+        type: string
+        default: "7.5"
+      south:
+        description: "South latitude (decimal degrees, -90..90)"
+        required: true
+        type: string
+        default: "30.5"
+      east:
+        description: "East longitude (decimal degrees, -180..180)"
+        required: true
+        type: string
+        default: "12.0"
+      north:
+        description: "North latitude (decimal degrees, -90..90)"
+        required: true
+        type: string
+        default: "37.6"
+      minzoom:
+        description: "Minimum zoom level (0..22)"
+        required: true
+        type: string
+        default: "0"
+      maxzoom:
+        description: "Maximum zoom level (0..22, >= minzoom)"
+        required: true
+        type: string
+        default: "13"
+      year:
+        description: "Sentinel-2 cloudless year (2017 is the earliest still served by EOX)"
+        required: true
+        type: string
+        default: "2017"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      PMTILES_BIN: ${{ github.workspace }}/.bin/go-pmtiles
+    steps:
+      - name: Validate inputs
+        env:
+          SAT_NAME: ${{ inputs.name }}
+          WEST: ${{ inputs.west }}
+          SOUTH: ${{ inputs.south }}
+          EAST: ${{ inputs.east }}
+          NORTH: ${{ inputs.north }}
+          MINZOOM: ${{ inputs.minzoom }}
+          MAXZOOM: ${{ inputs.maxzoom }}
+          YEAR: ${{ inputs.year }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          name = os.environ["SAT_NAME"].strip()
+          if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+              sys.exit(f"invalid name: {name!r} (use lowercase letters, digits, '-' or '_')")
+          def num(key, lo, hi):
+              raw = os.environ[key].strip()
+              try:
+                  v = float(raw)
+              except ValueError:
+                  sys.exit(f"{key} is not a number: {raw!r}")
+              if not (lo <= v <= hi):
+                  sys.exit(f"{key} out of range [{lo},{hi}]: {v}")
+              return v
+          west, east = num("WEST", -180, 180), num("EAST", -180, 180)
+          south, north = num("SOUTH", -90, 90), num("NORTH", -90, 90)
+          if not west < east:
+              sys.exit(f"west must be < east (got {west} >= {east})")
+          if not south < north:
+              sys.exit(f"south must be < north (got {south} >= {north})")
+          def zoom(key):
+              raw = os.environ[key].strip()
+              if not re.fullmatch(r"\d+", raw):
+                  sys.exit(f"{key} must be an integer 0..22, got {raw!r}")
+              v = int(raw)
+              if not (0 <= v <= 22):
+                  sys.exit(f"{key} out of range [0,22]: {v}")
+              return v
+          if zoom("MINZOOM") > zoom("MAXZOOM"):
+              sys.exit("minzoom must be <= maxzoom")
+          year = os.environ["YEAR"].strip()
+          if not re.fullmatch(r"\d{4}", year):
+              sys.exit(f"invalid year: {year!r}")
+          print(f"satellite {name}: bbox {west},{south},{east},{north} z{os.environ['MINZOOM']}-{os.environ['MAXZOOM']} year {year}")
+          PY
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: false
+
+      - name: Install pmtiles CLI
+        env:
+          GOBIN: ${{ github.workspace }}/.bin
+        run: |
+          set -euo pipefail
+          go install github.com/protomaps/go-pmtiles@v1.31.2
+          ls -la "${{ github.workspace }}/.bin"
+          "$PMTILES_BIN" --help | head -3
+
+      - name: Download EOX tiles politely into MBTiles
+        env:
+          SAT_NAME: ${{ inputs.name }}
+          WEST: ${{ inputs.west }}
+          SOUTH: ${{ inputs.south }}
+          EAST: ${{ inputs.east }}
+          NORTH: ${{ inputs.north }}
+          MINZOOM: ${{ inputs.minzoom }}
+          MAXZOOM: ${{ inputs.maxzoom }}
+          YEAR: ${{ inputs.year }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import concurrent.futures, math, os, sqlite3, threading, time, urllib.request, urllib.error
+
+          west, south = float(os.environ["WEST"]), float(os.environ["SOUTH"])
+          east, north = float(os.environ["EAST"]), float(os.environ["NORTH"])
+          minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
+          year = os.environ["YEAR"].strip()
+          out = f"satellite-{os.environ['SAT_NAME'].strip()}.mbtiles"
+          # Polite against the (free, CC BY) EOX WMTS: low concurrency, a
+          # delay between requests, exponential backoff on transient errors.
+          CONCURRENCY = 2
+          DELAY_SECONDS = 0.15
+          MAX_ATTEMPTS = 4
+          UA = "TIU-satellite-pmtiles-builder/1.0 (+https://github.com/oussamaagerbi4-eng/orbit-intel-atlas)"
+          if os.path.exists(out):
+              os.remove(out)
+          con = sqlite3.connect(out)
+          con.execute("CREATE TABLE metadata (name text, value text)")
+          con.execute("CREATE TABLE tiles (zoom_level integer, tile_column integer, tile_row integer, tile_data blob)")
+          con.execute("CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)")
+
+          def tx(lon, z):
+              return (lon + 180.0) / 360.0 * (1 << z)
+          def ty(lat, z):
+              r = math.radians(max(-85.05112878, min(85.05112878, lat)))
+              return (1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2 * (1 << z)
+
+          jobs = []
+          for z in range(minz, maxz + 1):
+              x0, x1 = int(tx(west, z)), int(tx(east, z))
+              y0, y1 = int(ty(north, z)), int(ty(south, z))
+              for x in range(x0, x1 + 1):
+                  for y in range(y0, y1 + 1):
+                      jobs.append((z, x, y))
+          print(f"tiles to download: {len(jobs)} (z{minz}-{maxz})", flush=True)
+
+          insert_lock = threading.Lock()
+          stats = {"ok": 0, "missing": 0, "failed": 0, "bytes": 0}
+
+          def fetch(job):
+              z, x, y = job
+              url = (
+                  f"https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-{year}_3857"
+                  f"/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg"
+              )
+              delay = 0.5
+              for attempt in range(1, MAX_ATTEMPTS + 1):
+                  try:
+                      time.sleep(DELAY_SECONDS)
+                      req = urllib.request.Request(url, headers={"User-Agent": UA})
+                      with urllib.request.urlopen(req, timeout=60) as resp:
+                          data = resp.read()
+                      # MBTiles rows are stored with flipped Y.
+                      row = (1 << z) - 1 - y
+                      with insert_lock:
+                          con.execute(
+                              "INSERT OR IGNORE INTO tiles VALUES (?,?,?,?)", (z, x, row, data)
+                          )
+                          stats["ok"] += 1
+                          stats["bytes"] += len(data)
+                      return
+                  except urllib.error.HTTPError as e:
+                      if e.code == 404:
+                          with insert_lock:
+                              stats["missing"] += 1
+                          return
+                      if attempt == MAX_ATTEMPTS:
+                          with insert_lock:
+                              stats["failed"] += 1
+                          print(f"FAILED {url}: HTTP {e.code}", flush=True)
+                          return
+                  except Exception as e:  # transient network errors: back off and retry
+                      if attempt == MAX_ATTEMPTS:
+                          with insert_lock:
+                              stats["failed"] += 1
+                          print(f"FAILED {url}: {e}", flush=True)
+                          return
+                  time.sleep(delay)
+                  delay *= 2
+
+          with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as ex:
+              for i, _ in enumerate(ex.map(fetch, jobs), 1):
+                  if i % 2000 == 0:
+                      con.commit()
+                      print(f"...{i}/{len(jobs)} tiles, {stats['bytes'] / 1e6:.1f} MB downloaded", flush=True)
+          con.commit()
+          meta = {
+              "name": f"TIU Satellite {os.environ['SAT_NAME'].strip()} (Sentinel-2 cloudless {year})",
+              "format": "jpeg",
+              "bounds": f"{west},{south},{east},{north}",
+              "minzoom": str(minz),
+              "maxzoom": str(maxz),
+              "attribution": "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)",
+          }
+          con.executemany("INSERT INTO metadata VALUES (?,?)", meta.items())
+          con.commit()
+          con.close()
+          print(f"downloaded ok={stats['ok']} missing(404)={stats['missing']} failed={stats['failed']} bytes={stats['bytes']}")
+          if stats["ok"] == 0:
+              raise SystemExit("no tiles downloaded")
+          PY
+          ls -lh satellite-*.mbtiles
+
+      - name: Convert MBTiles to PMTiles and report size
+        env:
+          SAT_NAME: ${{ inputs.name }}
+        run: |
+          set -euo pipefail
+          OUT="satellite-${SAT_NAME}.pmtiles"
+          "$PMTILES_BIN" convert "satellite-${SAT_NAME}.mbtiles" "$OUT"
+          ls -lh "$OUT"
+          echo "SATELLITE_PMTILES_SIZE_BYTES=$(stat -c%s "$OUT")" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Satellite PMTiles size" >> "$GITHUB_STEP_SUMMARY"
+          echo "`$OUT`: $(stat -c%s "$OUT") bytes ($(du -h "$OUT" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify archive (zooms, bounds, raster type)
+        env:
+          SAT_NAME: ${{ inputs.name }}
+          WEST: ${{ inputs.west }}
+          SOUTH: ${{ inputs.south }}
+          EAST: ${{ inputs.east }}
+          NORTH: ${{ inputs.north }}
+          MINZOOM: ${{ inputs.minzoom }}
+          MAXZOOM: ${{ inputs.maxzoom }}
+        run: |
+          set -euo pipefail
+          OUT="satellite-${SAT_NAME}.pmtiles"
+          "$PMTILES_BIN" verify "$OUT"
+          "$PMTILES_BIN" show "$OUT" --header-json > header.json
+          python3 - <<'PY'
+          import json, os, sys
+          h = json.load(open("header.json"))
+          minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
+          if h["minzoom"] != minz or h["maxzoom"] != maxz:
+              sys.exit(f"zoom mismatch: header z{h['minzoom']}-{h['maxzoom']} != requested z{minz}-{maxz}")
+          if str(h["tile_type"]).lower() not in ("jpeg", "png", "webp", "jpg"):
+              sys.exit(f"expected raster tiles, got tile_type={h['tile_type']!r}")
+          west, south = float(os.environ["WEST"]), float(os.environ["SOUTH"])
+          east, north = float(os.environ["EAST"]), float(os.environ["NORTH"])
+          hw, hs, he, hn = h["bounds"]
+          if not (hw <= west + 1e-6 and hs <= south + 1e-6
+                  and he >= east - 1e-6 and hn >= north - 1e-6):
+              sys.exit(f"header bounds {hw},{hs},{he},{hn} do not cover requested bbox")
+          print(f"OK: raster z{minz}-{maxz}, bounds cover requested bbox")
+          PY
+
+      - name: Upload satellite artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: satellite-${{ inputs.name }}
+          path: satellite-${{ inputs.name }}.pmtiles
+          if-no-files-found: error
+          retention-days: 90
