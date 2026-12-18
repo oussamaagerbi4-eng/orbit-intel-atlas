@@ -57,8 +57,20 @@ describe("build-satellite-pmtiles workflow license rules", () => {
   it("downloads politely and publishes satellite-<name>.pmtiles with a size report", () => {
     expect(satelliteYaml).toContain("CONCURRENCY = 2");
     expect(satelliteYaml).toContain("DELAY_SECONDS = 0.15");
-    expect(satelliteYaml).toContain("name: satellite-${{ inputs.name }}");
-    expect(satelliteYaml).toContain("path: satellite-${{ inputs.name }}.pmtiles");
-    expect(satelliteYaml).toContain("SATELLITE_PMTILES_SIZE_BYTES");
+    expect(satelliteYaml).toContain("path: satellite-*.pmtiles");
+    expect(satelliteYaml).toContain("if-no-files-found: error");
+  });
+
+  it("supports governorates mode from exact geoBoundaries ADM1 polygons", () => {
+    expect(satelliteYaml).toContain("mode:");
+    expect(satelliteYaml).toContain("- governorates");
+    expect(satelliteYaml).toContain("governorates:");
+    expect(satelliteYaml).toContain('default: "Kasserine,Bizerte"');
+    expect(satelliteYaml).toContain("geoBoundaries-TUN-ADM1.geojson");
+    expect(satelliteYaml).toContain("tile_intersects_polygon");
+    expect(satelliteYaml).toContain("point_in_polygon");
+    expect(satelliteYaml).toContain("seg_intersects_rect");
+    expect(satelliteYaml).toContain("inputs.mode == 'governorates' && 'governorates'");
+    expect(satelliteYaml).not.toContain("satellite-${{ inputs.name }}.pmtiles");
   });
 });
