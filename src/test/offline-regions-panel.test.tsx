@@ -146,4 +146,32 @@ describe("OfflineRegionsPanel", () => {
     expect((await listRegions()).some((r) => r.name === "region-toggle")).toBe(false);
     expect(onChanged).toHaveBeenCalled();
   });
+
+  it("imports satellite raster, shows attribution + opacity slider, persists opacity, and warns when overzoomed", async () => {
+    const onChanged = vi.fn();
+    render(<OfflineRegionsPanel lang="fr" zoom={16} onChanged={onChanged} />);
+    await screen.findByText(t("fr", "satelliteEmpty"));
+
+    const satFile = new NodeFile([makePmtilesBytes(3)], "satellite-tunisia.pmtiles");
+    fireEvent.change(screen.getByTestId("satellite-input"), { target: { files: [satFile] } });
+    await screen.findByText("satellite-tunisia");
+
+    expect(document.body.textContent).toContain(t("fr", "satelliteTitle"));
+    expect(
+      screen.getByText("EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH"),
+    ).toBeTruthy();
+    expect(screen.getByText(t("fr", "satelliteLicenseNc"))).toBeTruthy();
+    // Fixture maxZoom is 15 and the panel zoom is 16: overzoom notice shows.
+    expect(screen.getByText(t("fr", "satelliteOverzoomNotice"))).toBeTruthy();
+
+    const slider = screen.getByLabelText(`${t("fr", "satelliteOpacity")}: satellite-tunisia`);
+    fireEvent.change(slider, { target: { value: "40" } });
+    fireEvent.mouseUp(slider);
+    await waitFor(async () => {
+      const stored = (await listRegions()).find((r) => r.name === "satellite-tunisia");
+      expect(stored?.kind).toBe("raster");
+      expect(stored?.opacity).toBe(0.4);
+    });
+    expect(onChanged).toHaveBeenCalled();
+  });
 });

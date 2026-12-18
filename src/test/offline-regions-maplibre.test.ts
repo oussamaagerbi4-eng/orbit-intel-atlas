@@ -7,7 +7,10 @@ import {
   buildRegionStyleLayers,
   regionSourceId,
   regionTileUrl,
+  satelliteLayerId,
+  satelliteSourceId,
   syncRegionsToMapLibre,
+  syncSatelliteToMapLibre,
   type RegionMapLike,
 } from "@/lib/offlineRegionsMaplibre";
 
@@ -43,11 +46,12 @@ function fakePmtiles(id: string): PMTiles {
 
 class FakeMap implements RegionMapLike {
   sources = new Map<string, unknown>();
-  layers: Array<{ id: string; type: string; source?: string }> = [
+  layers: Array<{ id: string; type: string; source?: string; paint?: Record<string, unknown> }> = [
     { id: "bg", type: "background" },
     { id: "tunisia-line", type: "line", source: "tunisia" },
   ];
   layoutCalls: Array<[string, string, unknown]> = [];
+  paintCalls: Array<[string, string, unknown]> = [];
 
   getStyle() {
     return { layers: this.layers };
@@ -73,6 +77,11 @@ class FakeMap implements RegionMapLike {
   }
   setLayoutProperty(layerId: string, name: string, value: unknown) {
     this.layoutCalls.push([layerId, name, value]);
+  }
+  setPaintProperty(layerId: string, name: string, value: unknown) {
+    this.paintCalls.push([layerId, name, value]);
+    const layer = this.layers.find((l) => l.id === layerId);
+    if (layer) layer.paint = { ...layer.paint, [name]: value };
   }
 }
 
@@ -186,5 +195,65 @@ describe("syncRegionsToMapLibre", () => {
     applyRegionSymbolVisibility(map, [base, tunis], { lat: 34.7, lng: 10.76 }, 13);
     expect(map.layoutCalls.length).toBeGreaterThan(0);
     expect(map.layoutCalls.every(([, , v]) => v === "visible")).toBe(true);
+  });
+});
+
+describe("syncSatelliteToMapLibre", () => {
+  const sat = meta({
+    id: "sat",
+    name: "satellite-tunisia",
+    kind: "raster",
+    opacity: 0.65,
+    minZoom: 0,
+    maxZoom: 13,
+    importedAt: 5,
+    year: 2023,
+    license: "CC BY-NC-SA 4.0",
+  });
+
+  it("adds a raster source below the anchor with attribution and opacity, updates paint, removes when gone", () => {
+    const map = new FakeMap();
+    const gl = fakeMaplibregl();
+    syncSatelliteToMapLibre(map, gl, [{ meta: sat, pmtiles: fakePmtiles("sat") }], {
+      beforeId: "tunisia-line",
+    });
+    const source = map.sources.get(satelliteSourceId("sat")) as {
+      type: string;
+      tiles: string[];
+      maxzoom: number;
+      attribution: string;
+    };
+    expect(source.type).toBe("raster");
+    expect(source.tiles).toEqual(["pmtiles://sat/{z}/{x}/{y}"]);
+    expect(source.maxzoom).toBe(13);
+    expect(source.attribution).toBe(
+      "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2023)",
+    );
+    const layer = map.layers.find((l) => l.id === satelliteLayerId("sat"))!;
+    expect(layer.type).toBe("raster");
+    expect(layer.paint?.["raster-opacity"]).toBe(0.65);
+    expect(map.layers.indexOf(layer)).toBeLessThan(
+      map.layers.findIndex((l) => l.id === "tunisia-line"),
+    );
+
+    syncSatelliteToMapLibre(
+      map,
+      gl,
+      [{ meta: { ...sat, opacity: 0.3 }, pmtiles: fakePmtiles("sat") }],
+      { beforeId: "tunisia-line" },
+    );
+    expect(map.paintCalls).toContainEqual([satelliteLayerId("sat"), "raster-opacity", 0.3]);
+
+    syncSatelliteToMapLibre(map, gl, [], { beforeId: "tunisia-line" });
+    expect(map.sources.has(satelliteSourceId("sat"))).toBe(false);
+    expect(map.layers.some((l) => l.id === satelliteLayerId("sat"))).toBe(false);
+  });
+
+  it("ignores vector entries", () => {
+    const map = new FakeMap();
+    syncSatelliteToMapLibre(map, fakeMaplibregl(), [{ meta: base, pmtiles: fakePmtiles("base") }], {
+      beforeId: "tunisia-line",
+    });
+    expect(map.sources.size).toBe(0);
   });
 });

@@ -107,8 +107,10 @@ import { captureMapLibreCanvas, type OverlayToggles } from "@/lib/mapReportCaptu
 import { loadAdminBoundaries } from "@/lib/adminBoundaries";
 import { parseGeoJson } from "@/lib/geoImport";
 import {
+  satelliteAttributionForRegion,
   getRegionBlob,
   getRegionPMTiles,
+  isRasterRegion,
   listRegions,
   sortRegionsForStacking,
 } from "@/lib/offlineRegions";
@@ -116,6 +118,7 @@ import {
   REGION_SOURCE_PREFIX,
   applyRegionSymbolVisibility,
   syncRegionsToMapLibre,
+  syncSatelliteToMapLibre,
   type RegionMapLibreEntry,
 } from "@/lib/offlineRegionsMaplibre";
 import { OfflineRegionsPanel } from "@/components/OfflineRegionsPanel";
@@ -495,6 +498,7 @@ export function Geo3DPage() {
     hash: string;
     fileName: string;
   } | null>(null);
+  const [mapZoom, setMapZoom] = useState<number | null>(null);
   const geoJsonInputRef = useRef<HTMLInputElement>(null);
   const packAbortRef = useRef<AbortController | null>(null);
   const regionEntriesRef = useRef<RegionMapLibreEntry[]>([]);
@@ -845,6 +849,7 @@ export function Geo3DPage() {
       });
       map.on("moveend", () => {
         if (mapRef.current !== map) return;
+        setMapZoom(map!.getZoom());
         // Region base labels step aside inside covering details (and back).
         const visibleRegions = sortRegionsForStacking(
           regionEntriesRef.current.map((e) => e.meta),
@@ -1157,6 +1162,7 @@ export function Geo3DPage() {
     }
     regionLangRef.current = lang;
     const entries = settings.baseLayer === "standard" ? regionEntriesRef.current : [];
+    syncSatelliteToMapLibre(map, maplibregl, entries, { beforeId: "tunisia-line" });
     syncRegionsToMapLibre(map, maplibregl, entries, { lang, beforeId: "tunisia-line" });
     const visible = sortRegionsForStacking(entries.map((e) => e.meta));
     const center = map.getCenter();
@@ -1652,11 +1658,24 @@ export function Geo3DPage() {
       legend,
       metersPerPixel: mpp,
       bearingDeg: map.getBearing(),
-      attribution: {
-        standard: "© OpenStreetMap contributors",
-        terrain: "© OpenTopoMap (CC-BY-SA)",
-        aerial: "Tiles © Esri — Maxar, Earthstar Geographics",
-      }[settings.baseLayer],
+      attribution: [
+        {
+          standard: "© OpenStreetMap contributors",
+          terrain: "© OpenTopoMap (CC-BY-SA)",
+          aerial: "Tiles © Esri — Maxar, Earthstar Geographics",
+        }[settings.baseLayer],
+        ...(settings.baseLayer === "standard" &&
+        regionEntriesRef.current.some((e) => isRasterRegion(e.meta) && e.meta.visible)
+          ? [
+              ...new Set(
+                regionEntriesRef.current
+                  .filter((e) => isRasterRegion(e.meta) && e.meta.visible)
+                  .map((e) => satelliteAttributionForRegion(e.meta)),
+              ),
+              t(lang, "satelliteLicenseNc"),
+            ]
+          : []),
+      ].join(" · "),
       scaleLabel: formatDistance(niceScaleBar(mpp).meters, lang, settings.distanceUnit),
     };
   }
@@ -2948,7 +2967,11 @@ export function Geo3DPage() {
                       </div>
                     ))}
                   </div>
-                  <OfflineRegionsPanel lang={lang} onChanged={() => void refreshRegions()} />
+                  <OfflineRegionsPanel
+                    lang={lang}
+                    zoom={mapZoom}
+                    onChanged={() => void refreshRegions()}
+                  />
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       onClick={() =>

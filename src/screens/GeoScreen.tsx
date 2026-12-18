@@ -119,13 +119,16 @@ import {
   REGION_ATTRIBUTION,
   getRegionBlob,
   getRegionPMTiles,
+  isRasterRegion,
   listRegions,
   regionSymbolsVisible,
+  satelliteAttributionForRegion,
   sortRegionsForStacking,
   type OfflineRegionMeta,
 } from '@/lib/offlineRegions';
 import {
   createRegionLeafletLayer,
+  createSatelliteLeafletLayer,
   ensureRegionFonts,
   setRegionLeafletSymbolsVisible,
   type RegionLeafletLayerLike,
@@ -280,6 +283,10 @@ export function GeoPage() {
   const regionSyncTokenRef = useRef(0);
   const regionLangRef = useRef<string | null>(null);
   const [regionsActive, setRegionsActive] = useState(false);
+  const satelliteLayersRef = useRef<Array<L.Layer & { regionId?: string }>>([]);
+  const satelliteSigRef = useRef('');
+  const [satelliteActive, setSatelliteActive] = useState(false);
+  const [mapZoom, setMapZoom] = useState<number | null>(null);
 
   const [tileState, setTileState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [online, setOnline] = useState(navigator.onLine);
@@ -350,6 +357,16 @@ export function GeoPage() {
     regionLayersRef.current = [];
     regionSymbolsRef.current = new Map();
     setRegionsActive(false);
+    for (const l of satelliteLayersRef.current) {
+      try {
+        map?.removeLayer(l);
+      } catch {
+        /* layer already gone */
+      }
+    }
+    satelliteLayersRef.current = [];
+    satelliteSigRef.current = '';
+    setSatelliteActive(false);
   }, []);
 
   /**
@@ -362,11 +379,17 @@ export function GeoPage() {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     const visible = sortRegionsForStacking(regionsRef.current);
-    if (layer !== 'standard' || activeCustom || visible.length === 0) {
+    const satelliteVisible = regionsRef.current.filter((r) => isRasterRegion(r) && r.visible);
+    if (
+      layer !== 'standard' ||
+      activeCustom ||
+      (visible.length === 0 && satelliteVisible.length === 0)
+    ) {
       regionSyncTokenRef.current += 1;
       clearRegionLayers();
       return;
     }
+    const satelliteSig = satelliteVisible.map((r) => `${r.id}:${r.opacity ?? 1}`).join('|');
     const center = map.getCenter();
     const zoom = map.getZoom();
     const flags = new Map(
@@ -378,7 +401,12 @@ export function GeoPage() {
       currentIds.every((id, i) => id === visible[i]?.id);
     // Label language is baked into the generated rules: a language switch
     // takes the rebuild path even when the region set is unchanged.
-    if (idsUnchanged && regionLayersRef.current.length > 0 && regionLangRef.current === lang) {
+    if (
+      idsUnchanged &&
+      satelliteSig === satelliteSigRef.current &&
+      (regionLayersRef.current.length > 0 || satelliteLayersRef.current.length > 0) &&
+      regionLangRef.current === lang
+    ) {
       for (const l of regionLayersRef.current) {
         const want = flags.get(l.regionId ?? '');
         if (want !== undefined && regionSymbolsRef.current.get(l.regionId ?? '') !== want) {
@@ -386,7 +414,8 @@ export function GeoPage() {
           regionSymbolsRef.current.set(l.regionId ?? '', want);
         }
       }
-      setRegionsActive(true);
+      setRegionsActive(regionLayersRef.current.length > 0);
+      setSatelliteActive(satelliteLayersRef.current.length > 0);
       return;
     }
     const token = ++regionSyncTokenRef.current;
@@ -410,8 +439,21 @@ export function GeoPage() {
       added.push(regionLayer);
       shown.set(meta.id, showSymbols);
     }
+    // Satellite raster layers stack above the vector regions (opacity is
+    // user-controlled), so both stay usable together.
+    const satAdded: Array<L.Layer & { regionId?: string }> = [];
+    for (const meta of satelliteVisible) {
+      if (regionSyncTokenRef.current !== token) break;
+      const blob = await getRegionBlob(meta.id);
+      if (!blob) continue;
+      const satLayer = createSatelliteLeafletLayer(meta, getRegionPMTiles(meta, blob), {
+        opacity: meta.opacity ?? 1,
+      }) as L.Layer & { regionId?: string };
+      satLayer.addTo(map);
+      satAdded.push(satLayer);
+    }
     if (regionSyncTokenRef.current !== token) {
-      for (const l of added) {
+      for (const l of [...added, ...satAdded]) {
         try {
           map.removeLayer(l);
         } catch {
@@ -422,7 +464,10 @@ export function GeoPage() {
     }
     regionLayersRef.current = added;
     regionSymbolsRef.current = shown;
+    satelliteLayersRef.current = satAdded;
+    satelliteSigRef.current = satelliteSig;
     setRegionsActive(added.length > 0);
+    setSatelliteActive(satAdded.length > 0);
   }, [mapReady, layer, activeCustom, lang, clearRegionLayers]);
 
   const syncRegionLayersRef = useRef(syncRegionLayers);
@@ -493,6 +538,7 @@ export function GeoPage() {
 
       // Region labels step aside/return as the camera crosses detail areas.
       map.on('moveend zoomend', () => {
+        setMapZoom(map!.getZoom());
         void syncRegionLayersRef.current();
       });
 
@@ -1014,8 +1060,21 @@ export function GeoPage() {
       legend,
       metersPerPixel: mpp,
       bearingDeg: 0,
-      attribution:
-        layer === 'standard' && !activeCustom && regionsActive
+      attribution: satelliteActive
+        ? [
+            layer === 'standard' && !activeCustom && regionsActive
+              ? REGION_ATTRIBUTION
+              : LAYER_ATTR[settings.baseLayer],
+            ...[
+              ...new Set(
+                regionsRef.current
+                  .filter((r) => isRasterRegion(r) && r.visible)
+                  .map((r) => satelliteAttributionForRegion(r)),
+              ),
+            ],
+            t(lang, 'satelliteLicenseNc'),
+          ].join(' · ')
+        : layer === 'standard' && !activeCustom && regionsActive
           ? REGION_ATTRIBUTION
           : LAYER_ATTR[settings.baseLayer],
       scaleLabel: formatDistance(niceScaleBar(mpp).meters, lang, settings.distanceUnit),
@@ -1544,7 +1603,7 @@ export function GeoPage() {
             )}
           </section>
 
-          <OfflineRegionsPanel lang={lang} onChanged={() => void reloadRegions()} />
+          <OfflineRegionsPanel lang={lang} zoom={mapZoom} onChanged={() => void reloadRegions()} />
 
           <LayerManager onSelect={selectLayerItem} onZoom={zoomLayerItem} />
 

@@ -3,7 +3,9 @@ import { Protocol, type PMTiles } from "pmtiles";
 import type { LayerSpecification, SourceSpecification } from "maplibre-gl";
 import {
   REGION_ATTRIBUTION,
+  isRasterRegion,
   regionSymbolsVisible,
+  satelliteAttributionForRegion,
   sortRegionsForStacking,
   type OfflineRegionMeta,
 } from "./offlineRegions";
@@ -37,6 +39,7 @@ export interface RegionMapLike {
   addLayer(layer: LayerSpecification, beforeId?: string): void;
   removeLayer(id: string): void;
   setLayoutProperty(layerId: string, name: string, value: unknown): void;
+  setPaintProperty?(layerId: string, name: string, value: unknown): void;
 }
 
 export interface RegionMapLibreEntry {
@@ -63,6 +66,9 @@ export function buildRegionStyleLayers(
   }
   return out;
 }
+
+let liveVectorIds = new Set<string>();
+let liveSatelliteIds = new Set<string>();
 
 let activeProtocol: Protocol | null = null;
 let protocolRegistered = false;
@@ -113,8 +119,9 @@ export function syncRegionsToMapLibre(
 
   for (const entry of desired) protocol.add(entry.pmtiles);
   const desiredIds = new Set(desired.map((e) => e.meta.id));
+  liveVectorIds = desiredIds;
   for (const key of [...protocol.tiles.keys()]) {
-    if (!desiredIds.has(key)) protocol.tiles.delete(key);
+    if (!desiredIds.has(key) && !liveSatelliteIds.has(key)) protocol.tiles.delete(key);
   }
 
   const styleLayers = map.getStyle()?.layers ?? [];
@@ -188,6 +195,100 @@ export function applyRegionSymbolVisibility(
       map.setLayoutProperty(layer.id, "visibility", show ? "visible" : "none");
     } catch {
       /* layer removed mid-sync */
+    }
+  }
+}
+
+export const SATELLITE_SOURCE_PREFIX = "satellite:";
+
+export function satelliteSourceId(id: string): string {
+  return `${SATELLITE_SOURCE_PREFIX}${id}`;
+}
+
+export function satelliteLayerId(id: string): string {
+  return `${id}:satellite`;
+}
+
+/**
+ * Reconciles raster satellite sources/layers (one per visible raster
+ * region) below `beforeId`. The source maxzoom is the archive's own max
+ * zoom: MapLibre overzooms those tiles smoothly beyond it (the app shows a
+ * "limited detail" notice there). Opacity is applied on every sync.
+ */
+export function syncSatelliteToMapLibre(
+  map: RegionMapLike,
+  maplibregl: {
+    addProtocol(name: string, fn: unknown): void;
+    removeProtocol?(name: string): void;
+  },
+  entries: RegionMapLibreEntry[],
+  opts: { beforeId?: string },
+): void {
+  if (typeof map.getStyle !== "function" || typeof map.addSource !== "function") return;
+  const protocol = ensureRegionProtocol(maplibregl);
+  const desired = entries
+    .filter((e) => isRasterRegion(e.meta) && e.meta.visible)
+    .slice()
+    .sort((a, b) => a.meta.importedAt - b.meta.importedAt);
+  for (const entry of desired) protocol.add(entry.pmtiles);
+  const desiredIds = new Set(desired.map((e) => e.meta.id));
+  liveSatelliteIds = desiredIds;
+  for (const key of [...protocol.tiles.keys()]) {
+    if (!desiredIds.has(key) && !liveVectorIds.has(key)) protocol.tiles.delete(key);
+  }
+
+  const styleLayers = map.getStyle()?.layers ?? [];
+  const staleSources = new Set<string>();
+  for (const layer of styleLayers) {
+    if (typeof layer.source !== "string" || !layer.source.startsWith(SATELLITE_SOURCE_PREFIX))
+      continue;
+    const regionId = layer.source.slice(SATELLITE_SOURCE_PREFIX.length);
+    if (!desiredIds.has(regionId)) {
+      map.removeLayer(layer.id);
+      staleSources.add(layer.source);
+    }
+  }
+  for (const sourceId of staleSources) {
+    try {
+      map.removeSource(sourceId);
+    } catch {
+      /* source already gone */
+    }
+  }
+
+  const beforeId = opts.beforeId && map.getLayer(opts.beforeId) ? opts.beforeId : undefined;
+  for (const entry of desired) {
+    const { meta } = entry;
+    const sourceId = satelliteSourceId(meta.id);
+    const layerId = satelliteLayerId(meta.id);
+    const opacity = meta.opacity ?? 1;
+    if (!map.getSource(sourceId)) {
+      map.addSource(sourceId, {
+        type: "raster",
+        tiles: [regionTileUrl(meta.id)],
+        tileSize: 256,
+        bounds: meta.bounds,
+        minzoom: meta.minZoom,
+        maxzoom: meta.maxZoom,
+        attribution: satelliteAttributionForRegion(meta),
+      } as SourceSpecification);
+    }
+    if (!map.getLayer(layerId)) {
+      map.addLayer(
+        {
+          id: layerId,
+          type: "raster",
+          source: sourceId,
+          paint: { "raster-opacity": opacity, "raster-resampling": "linear" },
+        } as LayerSpecification,
+        beforeId,
+      );
+    } else if (typeof map.setPaintProperty === "function") {
+      try {
+        map.setPaintProperty(layerId, "raster-opacity", opacity);
+      } catch {
+        /* layer removed mid-sync */
+      }
     }
   }
 }
