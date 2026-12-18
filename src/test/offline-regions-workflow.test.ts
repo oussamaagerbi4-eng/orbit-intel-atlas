@@ -54,6 +54,15 @@ describe("build-satellite-pmtiles workflow license rules", () => {
     expect(satelliteYaml).not.toContain("2016 & 2017");
   });
 
+  it("opens SQLite with check_same_thread=False and inserts only under insert_lock", () => {
+    // Regression guard for run 50320706145: worker threads insert tiles into
+    // a connection created on the main thread; without this the insert
+    // throws "SQLite objects created in a thread..." for every tile.
+    expect(satelliteYaml).toContain("sqlite3.connect(out, check_same_thread=False)");
+    expect(satelliteYaml).toContain("insert_lock = threading.Lock()");
+    expect(satelliteYaml).toMatch(/with insert_lock:\s*\n\s*con\.execute\(/);
+  });
+
   it("downloads politely and publishes satellite-<name>.pmtiles with a size report", () => {
     expect(satelliteYaml).toContain("CONCURRENCY = 2");
     expect(satelliteYaml).toContain("DELAY_SECONDS = 0.15");
