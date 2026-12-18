@@ -7,6 +7,11 @@ const yaml = readFileSync(
   "utf8",
 );
 
+const satelliteYaml = readFileSync(
+  resolve(process.cwd(), ".github/workflows/build-satellite-pmtiles.yml"),
+  "utf8",
+);
+
 describe("build-region-pmtiles workflow", () => {
   it("is a manual workflow with the required inputs", () => {
     expect(yaml).toContain("workflow_dispatch:");
@@ -32,5 +37,28 @@ describe("build-region-pmtiles workflow", () => {
     expect(yaml).toContain('PMTILES_BIN" verify');
     expect(yaml).toContain('h["minzoom"]');
     expect(yaml).toContain('h["maxzoom"]');
+  });
+});
+
+describe("build-satellite-pmtiles workflow license rules", () => {
+  it("defaults to 2023, rejects 2016/2017, and stores CC BY-NC-SA metadata", () => {
+    expect(satelliteYaml).toContain("workflow_dispatch:");
+    expect(satelliteYaml).toContain('default: "2023"');
+    expect(satelliteYaml).toContain("int(year) < 2018");
+    expect(satelliteYaml).toContain('"license": "CC BY-NC-SA 4.0"');
+    expect(satelliteYaml).toContain('"year": year');
+    expect(satelliteYaml).toContain(
+      "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data {year})",
+    );
+    expect(satelliteYaml).not.toContain("s2maps");
+    expect(satelliteYaml).not.toContain("2016 & 2017");
+  });
+
+  it("downloads politely and publishes satellite-<name>.pmtiles with a size report", () => {
+    expect(satelliteYaml).toContain("CONCURRENCY = 2");
+    expect(satelliteYaml).toContain("DELAY_SECONDS = 0.15");
+    expect(satelliteYaml).toContain("name: satellite-${{ inputs.name }}");
+    expect(satelliteYaml).toContain("path: satellite-${{ inputs.name }}.pmtiles");
+    expect(satelliteYaml).toContain("SATELLITE_PMTILES_SIZE_BYTES");
   });
 });

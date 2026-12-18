@@ -207,6 +207,8 @@ describe("syncSatelliteToMapLibre", () => {
     minZoom: 0,
     maxZoom: 13,
     importedAt: 5,
+    year: 2023,
+    license: "CC BY-NC-SA 4.0",
   });
 
   it("adds a raster source below the anchor with attribution and opacity, updates paint, removes when gone", () => {
@@ -225,7 +227,7 @@ describe("syncSatelliteToMapLibre", () => {
     expect(source.tiles).toEqual(["pmtiles://sat/{z}/{x}/{y}"]);
     expect(source.maxzoom).toBe(13);
     expect(source.attribution).toBe(
-      "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)",
+      "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2023)",
     );
     const layer = map.layers.find((l) => l.id === satelliteLayerId("sat"))!;
     expect(layer.type).toBe("raster");

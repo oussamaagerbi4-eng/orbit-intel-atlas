@@ -158,10 +158,9 @@ describe("OfflineRegionsPanel", () => {
 
     expect(document.body.textContent).toContain(t("fr", "satelliteTitle"));
     expect(
-      screen.getByText(
-        "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)",
-      ),
+      screen.getByText("EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH"),
     ).toBeTruthy();
+    expect(screen.getByText(t("fr", "satelliteLicenseNc"))).toBeTruthy();
     // Fixture maxZoom is 15 and the panel zoom is 16: overzoom notice shows.
     expect(screen.getByText(t("fr", "satelliteOverzoomNotice"))).toBeTruthy();
 

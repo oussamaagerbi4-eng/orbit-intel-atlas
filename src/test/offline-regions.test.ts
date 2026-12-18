@@ -5,7 +5,9 @@ import { describe, expect, it } from "vitest";
 import {
   REGION_ATTRIBUTION,
   RegionImportError,
-  SATELLITE_ATTRIBUTION,
+  SATELLITE_LICENSE,
+  satelliteAttributionForRegion,
+  satelliteAttributionForYear,
   boundsContainPoint,
   boundsOverlap,
   deleteRegion,
@@ -43,6 +45,9 @@ interface FixtureOpts {
   maxZoom?: number;
   bounds?: [number, number, number, number]; // west, south, east, north
   metadataName?: string;
+  year?: number;
+  license?: string;
+  attribution?: string;
 }
 
 /** Minimal valid PMTiles v3 archive with a single dummy tile (no compression). */
@@ -61,7 +66,12 @@ function makePmtilesBytes(opts: FixtureOpts = {}): Uint8Array {
     ...uvarint(1), // first offset encoded as 1 (0 = previous + length)
   ]);
   const metadata = new TextEncoder().encode(
-    JSON.stringify({ name: opts.metadataName ?? "Protomaps Basemap" }),
+    JSON.stringify({
+      name: opts.metadataName ?? "Protomaps Basemap",
+      ...(opts.year !== undefined ? { year: opts.year } : {}),
+      ...(opts.license ? { license: opts.license } : {}),
+      ...(opts.attribution ? { attribution: opts.attribution } : {}),
+    }),
   );
   const header = new Uint8Array(127);
   const view = new DataView(header.buffer);
@@ -168,8 +178,13 @@ describe("region import/store", () => {
     expect(isRasterRegion(imported)).toBe(true);
     expect(imported.opacity).toBe(1);
     expect(imported.maxZoom).toBe(13);
-    expect(SATELLITE_ATTRIBUTION).toBe(
-      "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)",
+    expect(SATELLITE_LICENSE).toBe("CC BY-NC-SA 4.0");
+    expect(satelliteAttributionForYear(2023)).toBe(
+      "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2023)",
+    );
+    // No year metadata in this fixture: year-less fallback, never a hard-coded year.
+    expect(satelliteAttributionForRegion(imported)).toBe(
+      "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH",
     );
     expect(REGION_ATTRIBUTION).toContain("OpenStreetMap");
 
@@ -183,6 +198,37 @@ describe("region import/store", () => {
     expect((await listRegions()).find((r) => r.id === imported.id)?.opacity).toBe(1);
     await setRegionOpacity(imported.id, -2);
     expect((await listRegions()).find((r) => r.id === imported.id)?.opacity).toBe(0);
+  });
+
+  it("stores license/year/attribution from metadata and rejects 2016/2017 archives", async () => {
+    const attribution =
+      "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2023)";
+    const imported = await importSatelliteFile(
+      regionFile(
+        { tileType: 3, year: 2023, license: "CC BY-NC-SA 4.0", attribution },
+        "satellite-2023.pmtiles",
+      ),
+    );
+    expect(imported.year).toBe(2023);
+    expect(imported.license).toBe("CC BY-NC-SA 4.0");
+    expect(imported.attribution).toBe(attribution);
+    expect(satelliteAttributionForRegion(imported)).toBe(attribution);
+
+    await expect(
+      importSatelliteFile(regionFile({ tileType: 3, year: 2017 }, "satellite-2017.pmtiles")),
+    ).rejects.toMatchObject({ reason: "unsupported-year" });
+    await expect(
+      importSatelliteFile(
+        regionFile(
+          {
+            tileType: 3,
+            attribution:
+              "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)",
+          },
+          "satellite-old.pmtiles",
+        ),
+      ),
+    ).rejects.toMatchObject({ reason: "unsupported-year" });
   });
 
   it("visibility toggles persist and deletion removes meta + blob", async () => {
