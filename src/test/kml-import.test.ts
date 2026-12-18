@@ -186,9 +186,7 @@ describe("KML skipped items and safety limits", () => {
 
   it("rejects entity declarations and oversized text; caps feature count handling", () => {
     const xxe = `<?xml version="1.0"?><!DOCTYPE kml [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><kml ${NS}><Document><name>&xxe;</name></Document></kml>`;
-    expect(parseKmlText(xxe)).toEqual(
-      expect.objectContaining({ ok: false, error: "invalid_xml" }),
-    );
+    expect(parseKmlText(xxe)).toEqual(expect.objectContaining({ ok: false, error: "invalid_xml" }));
     expect(parseKmlText("x".repeat(MAX_KML_TEXT_CHARS + 1))).toEqual(
       expect.objectContaining({ ok: false, error: "too_large" }),
     );
@@ -206,6 +204,42 @@ describe("KML skipped items and safety limits", () => {
     expect(findDuplicateKmlImport(undefined, "abc")).toBeUndefined();
   });
 });
+
+/** Builds a KMZ whose declared (central-directory) sizes lie for `forgedNames`. */
+async function forgedSizeKmz(
+  files: Record<string, string | Uint8Array>,
+  forgedNames: string[],
+): Promise<File> {
+  const zip = new JSZip();
+  for (const [name, content] of Object.entries(files)) zip.file(name, content);
+  const raw = await zip.generateAsync({
+    type: "arraybuffer",
+    compression: "DEFLATE",
+    compressionOptions: { level: 9 },
+  });
+  const buf = new Uint8Array(raw);
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= 0; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  expect(eocd).toBeGreaterThanOrEqual(0);
+  let p = view.getUint32(eocd + 16, true);
+  while (view.getUint32(p, true) === 0x02014b50) {
+    const nameLen = view.getUint16(p + 28, true);
+    const entryName = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nameLen));
+    if (forgedNames.includes(entryName)) {
+      const localOffset = view.getUint32(p + 42, true);
+      view.setUint32(localOffset + 22, 10, true); // local header uncompressed size
+      view.setUint32(p + 24, 10, true); // central header uncompressed size
+    }
+    p += 46 + nameLen + view.getUint16(p + 30, true) + view.getUint16(p + 32, true);
+  }
+  return new File([buf], "forged.kmz");
+}
 
 describe("KMZ import", () => {
   const ONE_PX_PNG = Buffer.from(
@@ -248,6 +282,35 @@ describe("KMZ import", () => {
     for (let i = 0; i < 300; i++) zip.file(`images/f${i}.png`, ONE_PX_PNG);
     const blob = await zip.generateAsync({ type: "blob" });
     const res = await importKmlOrKmzFile(new File([blob], "bomb.kmz"));
+    expect(res).toEqual(expect.objectContaining({ ok: false, error: "too_large" }));
+  });
+
+  it("aborts streamed KML decode when real bytes exceed the limit despite forged declared size", async () => {
+    const hugeComment = "A".repeat(MAX_KML_TEXT_CHARS + 1024 * 1024);
+    const file = await forgedSizeKmz(
+      {
+        "doc.kml": doc(
+          `<!--${hugeComment}--><Placemark><name>X</name><Point><coordinates>10,35,0</coordinates></Point></Placemark>`,
+        ),
+      },
+      ["doc.kml"],
+    );
+    expect(file.size).toBeLessThan(1024 * 1024); // tiny compressed, huge inflated
+    const res = await importKmlOrKmzFile(file);
+    expect(res).toEqual(expect.objectContaining({ ok: false, error: "too_large" }));
+  });
+
+  it("aborts streamed image decode when real bytes exceed the per-image limit despite forged size", async () => {
+    const file = await forgedSizeKmz(
+      {
+        "doc.kml": doc(
+          `<Placemark><name>X</name><Point><coordinates>10,35,0</coordinates></Point></Placemark>`,
+        ),
+        "images/big.png": new Uint8Array(9 * 1024 * 1024).fill(65),
+      },
+      ["images/big.png"],
+    );
+    const res = await importKmlOrKmzFile(file);
     expect(res).toEqual(expect.objectContaining({ ok: false, error: "too_large" }));
   });
 

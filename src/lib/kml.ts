@@ -724,6 +724,80 @@ export function parseKmlText(
   };
 }
 
+class ZipEntryTooLargeError extends Error {
+  constructor() {
+    super('zip entry exceeds decompressed size limit');
+    this.name = 'ZipEntryTooLargeError';
+  }
+}
+
+interface ZipStreamHelper {
+  on(event: 'data', cb: (chunk: Uint8Array) => void): ZipStreamHelper;
+  on(event: 'end', cb: () => void): ZipStreamHelper;
+  on(event: 'error', cb: (err: Error) => void): ZipStreamHelper;
+  resume(): void;
+  pause(): void;
+}
+
+/**
+ * Streams a zip entry through JSZip's internalStream, counting the real
+ * decompressed bytes and aborting (pausing the stream) as soon as either
+ * the per-entry limit or the shared remaining budget is exceeded. Declared
+ * central-directory sizes are never trusted for this: a forged size cannot
+ * bypass the limit because counting happens on actual inflated chunks.
+ */
+function readZipEntryLimited(
+  entry: JSZip.JSZipObject,
+  maxBytes: number,
+  budget: { remaining: number },
+): Promise<Uint8Array<ArrayBuffer>> {
+  const loose = entry as unknown as { internalStream: (type: string) => ZipStreamHelper };
+  const stream = loose.internalStream('uint8array');
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let settled = false;
+  return new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
+    stream.on('data', (chunk) => {
+      if (settled) return;
+      const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+      total += bytes.byteLength;
+      budget.remaining -= bytes.byteLength;
+      if (total > maxBytes || budget.remaining < 0) {
+        settled = true;
+        stream.pause();
+        reject(new ZipEntryTooLargeError());
+        return;
+      }
+      chunks.push(bytes);
+    });
+    stream.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+    stream.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const out = new Uint8Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        out.set(c, offset);
+        offset += c.byteLength;
+      }
+      resolve(out);
+    });
+    stream.resume();
+  });
+}
+
+const KMZ_IMAGE_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+};
+
 function zipEntryUncompressedSize(entry: JSZip.JSZipObject): number | undefined {
   const loose = entry as unknown as {
     uncompressedSize?: number;
@@ -765,8 +839,12 @@ export async function importKmlOrKmzFile(file: File): Promise<KmlImportResult | 
       if (kmlSize !== undefined && kmlSize > MAX_KML_TEXT_CHARS) {
         return { ok: false, error: 'too_large' };
       }
-      const xml = await kmlEntry.async('text');
-      if (xml.length > MAX_KML_TEXT_CHARS) return { ok: false, error: 'too_large' };
+      // Streamed, counted decompression: aborts mid-entry when the real
+      // decompressed byte count exceeds the limit (declared sizes in the
+      // central directory may lie and are only a cheap pre-check above).
+      const budget = { remaining: MAX_KMZ_UNCOMPRESSED_BYTES };
+      const xmlBytes = await readZipEntryLimited(kmlEntry, MAX_KML_TEXT_CHARS, budget);
+      const xml = new TextDecoder().decode(xmlBytes);
 
       const images = new Map<string, KmlIconImage>();
       for (const entry of entries) {
@@ -775,8 +853,15 @@ export async function importKmlOrKmzFile(file: File): Promise<KmlImportResult | 
         if (!KMZ_IMAGE_EXTENSIONS.has(ext)) continue;
         const size = zipEntryUncompressedSize(entry);
         if (size !== undefined && size > MAX_KMZ_IMAGE_BYTES) continue;
-        const blob = await entry.async('blob');
-        if (blob.size === 0 || blob.size > MAX_KMZ_IMAGE_BYTES) continue;
+        let bytes: Uint8Array<ArrayBuffer>;
+        try {
+          bytes = await readZipEntryLimited(entry, MAX_KMZ_IMAGE_BYTES, budget);
+        } catch (err) {
+          if (err instanceof ZipEntryTooLargeError) throw err;
+          continue;
+        }
+        if (bytes.byteLength === 0) continue;
+        const blob = new Blob([bytes], { type: KMZ_IMAGE_MIME[ext] ?? 'image/png' });
         const key = normalizeKmlHref(entry.name);
         const name = entry.name.split('/').pop() || entry.name;
         images.set(key, { key, name, blob });
@@ -785,7 +870,8 @@ export async function importKmlOrKmzFile(file: File): Promise<KmlImportResult | 
         if (base && base !== key) images.set(base, { key, name, blob });
       }
       return parseKmlText(xml, { images, documentName: file.name.replace(/\.kmz$/i, '') });
-    } catch {
+    } catch (err) {
+      if (err instanceof ZipEntryTooLargeError) return { ok: false, error: 'too_large' };
       return { ok: false, error: 'invalid_kmz' };
     }
   }
