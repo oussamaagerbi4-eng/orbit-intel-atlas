@@ -597,6 +597,7 @@ const ar = {
   satelliteOverzoomNotice: "تفاصيل محدودة (صور 10 م)",
   satelliteEmpty: "لا توجد طبقة أقمار صناعية مستوردة بعد.",
   satelliteImportFailed: "تعذّر استيراد ملف الأقمار الصناعية — ملف PMTiles نقطي صالح مطلوب",
+  satelliteLicenseNc: "الاستخدام غير التجاري فقط — CC BY-NC-SA 4.0",
 };
 
 const fr: typeof ar = {
@@ -1215,6 +1216,7 @@ const fr: typeof ar = {
   satelliteEmpty: "Aucune couche satellite importée pour le moment.",
   satelliteImportFailed:
     "Échec de l’import satellite — un fichier PMTiles raster valide est requis",
+  satelliteLicenseNc: "Usage non commercial uniquement — CC BY-NC-SA 4.0",
 };
 
 export const translations: Record<Lang, typeof ar> = { ar, fr };

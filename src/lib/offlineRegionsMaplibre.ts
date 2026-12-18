@@ -3,9 +3,9 @@ import { Protocol, type PMTiles } from "pmtiles";
 import type { LayerSpecification, SourceSpecification } from "maplibre-gl";
 import {
   REGION_ATTRIBUTION,
-  SATELLITE_ATTRIBUTION,
   isRasterRegion,
   regionSymbolsVisible,
+  satelliteAttributionForRegion,
   sortRegionsForStacking,
   type OfflineRegionMeta,
 } from "./offlineRegions";
@@ -270,7 +270,7 @@ export function syncSatelliteToMapLibre(
         bounds: meta.bounds,
         minzoom: meta.minZoom,
         maxzoom: meta.maxZoom,
-        attribution: SATELLITE_ATTRIBUTION,
+        attribution: satelliteAttributionForRegion(meta),
       } as SourceSpecification);
     }
     if (!map.getLayer(layerId)) {

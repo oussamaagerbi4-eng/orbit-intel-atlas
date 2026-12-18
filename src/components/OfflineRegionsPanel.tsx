@@ -5,7 +5,6 @@ import { t } from "@/lib/i18n";
 import { formatByteSize } from "@/lib/offlineTiles";
 import {
   REGION_ATTRIBUTION,
-  SATELLITE_ATTRIBUTION,
   RegionImportError,
   deleteRegion,
   forgetRegionPMTiles,
@@ -13,6 +12,7 @@ import {
   importSatelliteFile,
   isRasterRegion,
   listRegions,
+  satelliteAttributionForRegion,
   setRegionOpacity,
   setRegionVisible,
   type OfflineRegionMeta,
@@ -236,7 +236,9 @@ export function OfflineRegionsPanel({
           e.target.value = "";
         }}
       />
-      <p className="text-[10px] text-surface-400 mt-2">{SATELLITE_ATTRIBUTION}</p>
+      <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-2 font-medium">
+        {t(lang, "satelliteLicenseNc")}
+      </p>
 
       <ConfirmDialog
         open={pendingDelete !== null}
@@ -284,6 +286,11 @@ function SatelliteRow({
               Z{region.minZoom}–Z{region.maxZoom}
             </span>{" "}
             · {formatByteSize(region.sizeBytes)}
+            {region.year ? <span dir="ltr"> · {region.year}</span> : null}
+            {region.license ? <span dir="ltr"> · {region.license}</span> : null}
+          </p>
+          <p className="text-[10px] text-surface-400 mt-0.5">
+            {satelliteAttributionForRegion(region)}
           </p>
         </div>
         <div className="flex gap-1 shrink-0">

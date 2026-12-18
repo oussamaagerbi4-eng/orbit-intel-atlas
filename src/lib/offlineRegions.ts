@@ -32,18 +32,40 @@ export interface OfflineRegionMeta {
   kind?: "vector" | "raster";
   /** Raster opacity 0..1 (satellite layer); absent = fully opaque. */
   opacity?: number;
+  /** Satellite license from PMTiles metadata (e.g. "CC BY-NC-SA 4.0"). */
+  license?: string;
+  /** Satellite imagery year from PMTiles metadata (2018+ only). */
+  year?: number;
+  /** Satellite attribution from PMTiles metadata, when present. */
+  attribution?: string;
 }
 
 export const REGION_ATTRIBUTION = "© OpenStreetMap contributors · Protomaps (ODbL)";
 
-export const SATELLITE_ATTRIBUTION =
-  "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)";
+export const SATELLITE_LICENSE = "CC BY-NC-SA 4.0";
+
+/** Required EOX attribution for a given Sentinel-2 cloudless year (2018+). */
+export function satelliteAttributionForYear(year: number): string {
+  return `EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data ${year})`;
+}
+
+/**
+ * Attribution to display for a satellite region: the archive's stored
+ * attribution, else derived from its year, else the year-less EOX text.
+ * Never invents a year (and never uses retired 2016/2017 branding).
+ */
+export function satelliteAttributionForRegion(meta: OfflineRegionMeta): string {
+  if (meta.attribution) return meta.attribution;
+  if (meta.year) return satelliteAttributionForYear(meta.year);
+  return "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH";
+}
 
 export function isRasterRegion(meta: OfflineRegionMeta): boolean {
   return meta.kind === "raster";
 }
 
-export type RegionImportFailure = "not-pmtiles" | "raster" | "vector" | "invalid-header";
+export type RegionImportFailure =
+  "not-pmtiles" | "raster" | "vector" | "invalid-header" | "unsupported-year";
 
 export class RegionImportError extends Error {
   readonly reason: RegionImportFailure;
@@ -164,11 +186,44 @@ async function importRegionKind(
     throw new RegionImportError("invalid-header", "invalid PMTiles bounds or zoom range");
   }
   let metadataName: string | undefined;
+  let satelliteLicense: string | undefined;
+  let satelliteYear: number | undefined;
+  let satelliteAttribution: string | undefined;
   try {
-    const metadata = (await pmtiles.getMetadata()) as { name?: unknown };
+    const metadata = (await pmtiles.getMetadata()) as {
+      name?: unknown;
+      license?: unknown;
+      year?: unknown;
+      attribution?: unknown;
+    };
     if (typeof metadata.name === "string" && metadata.name.trim())
       metadataName = metadata.name.trim();
-  } catch {
+    if (kind === "raster") {
+      if (typeof metadata.license === "string" && metadata.license.trim())
+        satelliteLicense = metadata.license.trim().slice(0, 120);
+      if (typeof metadata.attribution === "string" && metadata.attribution.trim())
+        satelliteAttribution = metadata.attribution.trim().slice(0, 300);
+      const rawYear =
+        typeof metadata.year === "number"
+          ? metadata.year
+          : typeof metadata.year === "string"
+            ? Number.parseInt(metadata.year, 10)
+            : Number.NaN;
+      if (Number.isFinite(rawYear)) satelliteYear = Math.trunc(rawYear);
+      // 2016/2017 cloudless layers are retired and must be rejected, as is
+      // any archive still carrying the old s2maps/2016&2017 attribution.
+      const oldBranding = satelliteAttribution
+        ? /s2maps\.eu|Sentinel-2 cloudless/i.test(satelliteAttribution)
+        : false;
+      if ((satelliteYear !== undefined && satelliteYear < 2018) || oldBranding) {
+        throw new RegionImportError(
+          "unsupported-year",
+          "Sentinel-2 cloudless 2016/2017 archives are not supported; import a 2018+ (CC BY-NC-SA 4.0) archive",
+        );
+      }
+    }
+  } catch (err) {
+    if (err instanceof RegionImportError) throw err;
     /* metadata is optional; the file name is a fine fallback */
   }
   const fileBase = fileName.replace(/\.pmtiles$/i, "").trim();
@@ -183,7 +238,14 @@ async function importRegionKind(
     visible: true,
     importedAt: Date.now(),
     kind,
-    ...(kind === "raster" ? { opacity: 1 } : {}),
+    ...(kind === "raster"
+      ? {
+          opacity: 1,
+          ...(satelliteLicense ? { license: satelliteLicense } : {}),
+          ...(satelliteYear !== undefined ? { year: satelliteYear } : {}),
+          ...(satelliteAttribution ? { attribution: satelliteAttribution } : {}),
+        }
+      : {}),
   };
   const db = await getRegionsDB();
   const tx = db.transaction(["regions", "blobs"], "readwrite");

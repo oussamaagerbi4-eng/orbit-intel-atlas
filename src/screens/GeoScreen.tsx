@@ -117,12 +117,12 @@ import {
 } from '@/lib/offlineTiles';
 import {
   REGION_ATTRIBUTION,
-  SATELLITE_ATTRIBUTION,
   getRegionBlob,
   getRegionPMTiles,
   isRasterRegion,
   listRegions,
   regionSymbolsVisible,
+  satelliteAttributionForRegion,
   sortRegionsForStacking,
   type OfflineRegionMeta,
 } from '@/lib/offlineRegions';
@@ -1065,7 +1065,14 @@ export function GeoPage() {
             layer === 'standard' && !activeCustom && regionsActive
               ? REGION_ATTRIBUTION
               : LAYER_ATTR[settings.baseLayer],
-            SATELLITE_ATTRIBUTION,
+            ...[
+              ...new Set(
+                regionsRef.current
+                  .filter((r) => isRasterRegion(r) && r.visible)
+                  .map((r) => satelliteAttributionForRegion(r)),
+              ),
+            ],
+            t(lang, 'satelliteLicenseNc'),
           ].join(' · ')
         : layer === 'standard' && !activeCustom && regionsActive
           ? REGION_ATTRIBUTION

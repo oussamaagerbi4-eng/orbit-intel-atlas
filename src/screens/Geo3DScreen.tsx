@@ -107,7 +107,7 @@ import { captureMapLibreCanvas, type OverlayToggles } from "@/lib/mapReportCaptu
 import { loadAdminBoundaries } from "@/lib/adminBoundaries";
 import { parseGeoJson } from "@/lib/geoImport";
 import {
-  SATELLITE_ATTRIBUTION,
+  satelliteAttributionForRegion,
   getRegionBlob,
   getRegionPMTiles,
   isRasterRegion,
@@ -1666,7 +1666,14 @@ export function Geo3DPage() {
         }[settings.baseLayer],
         ...(settings.baseLayer === "standard" &&
         regionEntriesRef.current.some((e) => isRasterRegion(e.meta) && e.meta.visible)
-          ? [SATELLITE_ATTRIBUTION]
+          ? [
+              ...new Set(
+                regionEntriesRef.current
+                  .filter((e) => isRasterRegion(e.meta) && e.meta.visible)
+                  .map((e) => satelliteAttributionForRegion(e.meta)),
+              ),
+              t(lang, "satelliteLicenseNc"),
+            ]
           : []),
       ].join(" · "),
       scaleLabel: formatDistance(niceScaleBar(mpp).meters, lang, settings.distanceUnit),

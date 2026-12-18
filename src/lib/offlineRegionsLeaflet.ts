@@ -9,7 +9,7 @@ import { namedFlavor } from "@protomaps/basemaps";
 import { TileType, type PMTiles } from "pmtiles";
 import {
   REGION_ATTRIBUTION,
-  SATELLITE_ATTRIBUTION,
+  satelliteAttributionForRegion,
   type OfflineRegionMeta,
 } from "./offlineRegions";
 // Bundled variable fonts (no network): Latin + Arabic label coverage for the
@@ -207,7 +207,7 @@ export function createSatelliteLeafletLayer(
     minZoom: meta.minZoom,
     maxZoom: 22,
     opacity: opts.opacity,
-    attribution: SATELLITE_ATTRIBUTION,
+    attribution: satelliteAttributionForRegion(meta),
     bounds: [
       [meta.bounds[1], meta.bounds[0]],
       [meta.bounds[3], meta.bounds[2]],
