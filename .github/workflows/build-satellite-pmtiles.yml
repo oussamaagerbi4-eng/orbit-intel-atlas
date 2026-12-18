@@ -1,10 +1,17 @@
 name: Build satellite raster PMTiles
 
-# Manual run: Actions tab -> "Build satellite raster PMTiles" -> Run workflow,
-# then fill west/south/east/north and maxzoom (default 13). The job downloads
-# raster tiles from the EOX Sentinel-2 cloudless WMTS layer, packs them into
-# one PMTiles archive, verifies it, reports its size, and uploads it as the
-# artifact `satellite-<name>` containing `satellite-<name>.pmtiles`.
+# Manual run: Actions tab -> "Build satellite raster PMTiles" -> Run workflow.
+# Modes:
+#  - bbox (default): fill name + west/south/east/north; builds one archive
+#    `satellite-<name>.pmtiles` covering the rectangle.
+#  - governorates: fill governorates (comma-separated geoBoundaries ADM1
+#    shape names, e.g. "Kasserine,Bizerte"); builds one archive per
+#    governorate (`satellite-<slug>.pmtiles`) containing exactly the tiles
+#    whose rectangles intersect that governorate's precise administrative
+#    boundary polygon (geoBoundaries, CC BY 4.0).
+# Both modes download raster tiles from the EOX Sentinel-2 cloudless WMTS,
+# pack them into PMTiles archives, verify them, report their sizes, and
+# upload them as artifacts.
 #
 # Downloads are polite: at most 2 concurrent requests, a delay between
 # requests, and exponential-backoff retries. Tile size is 256px JPEG.
@@ -19,28 +26,41 @@ name: Build satellite raster PMTiles
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: "bbox = one rectangle archive; governorates = one archive per listed governorate (exact ADM1 boundaries)"
+        required: true
+        type: choice
+        options:
+          - bbox
+          - governorates
+        default: "bbox"
+      governorates:
+        description: "Governorate shape names, comma-separated (governorates mode only), e.g. Kasserine,Bizerte"
+        required: false
+        type: string
+        default: "Kasserine,Bizerte"
       name:
-        description: "Archive name (lowercase letters, digits, -, _). File becomes satellite-<name>.pmtiles"
+        description: "Archive name (bbox mode; lowercase letters, digits, -, _). File becomes satellite-<name>.pmtiles"
         required: true
         type: string
         default: "tunisia"
       west:
-        description: "West longitude (decimal degrees, -180..180)"
+        description: "West longitude (decimal degrees, -180..180; bbox mode)"
         required: true
         type: string
         default: "7.5"
       south:
-        description: "South latitude (decimal degrees, -90..90)"
+        description: "South latitude (decimal degrees, -90..90; bbox mode)"
         required: true
         type: string
         default: "30.5"
       east:
-        description: "East longitude (decimal degrees, -180..180)"
+        description: "East longitude (decimal degrees, -180..180; bbox mode)"
         required: true
         type: string
         default: "12.0"
       north:
-        description: "North latitude (decimal degrees, -90..90)"
+        description: "North latitude (decimal degrees, -90..90; bbox mode)"
         required: true
         type: string
         default: "37.6"
@@ -72,6 +92,8 @@ jobs:
     steps:
       - name: Validate inputs
         env:
+          MODE: ${{ inputs.mode }}
+          GOVERNORATES: ${{ inputs.governorates }}
           SAT_NAME: ${{ inputs.name }}
           WEST: ${{ inputs.west }}
           SOUTH: ${{ inputs.south }}
@@ -83,24 +105,6 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, re, sys
-          name = os.environ["SAT_NAME"].strip()
-          if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
-              sys.exit(f"invalid name: {name!r} (use lowercase letters, digits, '-' or '_')")
-          def num(key, lo, hi):
-              raw = os.environ[key].strip()
-              try:
-                  v = float(raw)
-              except ValueError:
-                  sys.exit(f"{key} is not a number: {raw!r}")
-              if not (lo <= v <= hi):
-                  sys.exit(f"{key} out of range [{lo},{hi}]: {v}")
-              return v
-          west, east = num("WEST", -180, 180), num("EAST", -180, 180)
-          south, north = num("SOUTH", -90, 90), num("NORTH", -90, 90)
-          if not west < east:
-              sys.exit(f"west must be < east (got {west} >= {east})")
-          if not south < north:
-              sys.exit(f"south must be < north (got {south} >= {north})")
           def zoom(key):
               raw = os.environ[key].strip()
               if not re.fullmatch(r"\d+", raw):
@@ -119,7 +123,37 @@ jobs:
                   f"year {year} rejected: Sentinel-2 cloudless 2016/2017 are retired "
                   "and must not be used; 2018+ is CC BY-NC-SA 4.0"
               )
-          print(f"satellite {name}: bbox {west},{south},{east},{north} z{os.environ['MINZOOM']}-{os.environ['MAXZOOM']} year {year}")
+          mode = os.environ.get("MODE", "bbox").strip()
+          if mode == "governorates":
+              names = [s.strip() for s in os.environ.get("GOVERNORATES", "").split(",") if s.strip()]
+              if not names:
+                  sys.exit("governorates mode requires at least one governorate name")
+              for n in names:
+                  if not re.fullmatch(r"[A-Za-z][A-Za-z ]*", n):
+                      sys.exit(f"invalid governorate name: {n!r}")
+              print(f"mode=governorates governorates={names} z{os.environ['MINZOOM']}-{os.environ['MAXZOOM']} year {year}")
+          elif mode == "bbox":
+              name = os.environ["SAT_NAME"].strip()
+              if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+                  sys.exit(f"invalid name: {name!r} (use lowercase letters, digits, '-' or '_')")
+              def num(key, lo, hi):
+                  raw = os.environ[key].strip()
+                  try:
+                      v = float(raw)
+                  except ValueError:
+                      sys.exit(f"{key} is not a number: {raw!r}")
+                  if not (lo <= v <= hi):
+                      sys.exit(f"{key} out of range [{lo},{hi}]: {v}")
+                  return v
+              west, east = num("WEST", -180, 180), num("EAST", -180, 180)
+              south, north = num("SOUTH", -90, 90), num("NORTH", -90, 90)
+              if not west < east:
+                  sys.exit(f"west must be < east (got {west} >= {east})")
+              if not south < north:
+                  sys.exit(f"south must be < north (got {south} >= {north})")
+              print(f"mode=bbox satellite {name}: bbox {west},{south},{east},{north} z{os.environ['MINZOOM']}-{os.environ['MAXZOOM']} year {year}")
+          else:
+              sys.exit(f"invalid mode: {mode!r} (use bbox or governorates)")
           PY
 
       - uses: actions/setup-go@v5
@@ -138,6 +172,8 @@ jobs:
 
       - name: Download EOX tiles politely into MBTiles
         env:
+          MODE: ${{ inputs.mode }}
+          GOVERNORATES: ${{ inputs.governorates }}
           SAT_NAME: ${{ inputs.name }}
           WEST: ${{ inputs.west }}
           SOUTH: ${{ inputs.south }}
@@ -149,177 +185,267 @@ jobs:
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import concurrent.futures, math, os, sqlite3, threading, time, urllib.request, urllib.error
+          import concurrent.futures, json, math, os, re, sqlite3, threading, time, urllib.request, urllib.error
 
-          west, south = float(os.environ["WEST"]), float(os.environ["SOUTH"])
-          east, north = float(os.environ["EAST"]), float(os.environ["NORTH"])
           minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
           year = os.environ["YEAR"].strip()
-          out = f"satellite-{os.environ['SAT_NAME'].strip()}.mbtiles"
-          # Polite against the (free, CC BY) EOX WMTS: low concurrency, a
-          # delay between requests, exponential backoff on transient errors.
+          mode = os.environ.get("MODE", "bbox").strip()
+          # Polite against the EOX WMTS: low concurrency, a delay between
+          # requests, exponential backoff on transient errors.
           CONCURRENCY = 2
           DELAY_SECONDS = 0.15
           MAX_ATTEMPTS = 4
           UA = "TIU-satellite-pmtiles-builder/1.0 (+https://github.com/oussamaagerbi4-eng/orbit-intel-atlas)"
-          if os.path.exists(out):
-              os.remove(out)
-          con = sqlite3.connect(out)
-          con.execute("CREATE TABLE metadata (name text, value text)")
-          con.execute("CREATE TABLE tiles (zoom_level integer, tile_column integer, tile_row integer, tile_data blob)")
-          con.execute("CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)")
+          # Pinned geoBoundaries ADM1 snapshot for Tunisia (CC BY 4.0).
+          GEOJSON_URL = (
+              "https://www.geoboundaries.org/data/snapshots/"
+              "1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc"
+              "/gbOpen/TUN/ADM1/geoBoundaries-TUN-ADM1.geojson"
+          )
 
           def tx(lon, z):
               return (lon + 180.0) / 360.0 * (1 << z)
           def ty(lat, z):
               r = math.radians(max(-85.05112878, min(85.05112878, lat)))
               return (1 - math.log(math.tan(r) + 1 / math.cos(r)) / math.pi) / 2 * (1 << z)
+          def tile_lonlat(x, y, z):
+              n = 1 << z
+              lon0, lon1 = x / n * 360 - 180, (x + 1) / n * 360 - 180
+              lat1 = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n))))
+              lat0 = math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * (y + 1) / n))))
+              return lon0, lat0, lon1, lat1
+          def point_in_ring(lon, lat, ring):
+              inside = False
+              j = len(ring) - 1
+              for i in range(len(ring)):
+                  xi, yi = ring[i]
+                  xj, yj = ring[j]
+                  if ((yi > lat) != (yj > lat)) and (lon < (xj - xi) * (lat - yi) / (yj - yi + 1e-300) + xi):
+                      inside = not inside
+                  j = i
+              return inside
+          def point_in_polygon(lon, lat, poly):
+              if not point_in_ring(lon, lat, poly[0]):
+                  return False
+              return not any(point_in_ring(lon, lat, h) for h in poly[1:])
+          def seg_intersects_rect(x1, y1, x2, y2, rx0, ry0, rx1, ry1):
+              dx, dy = x2 - x1, y2 - y1
+              t0, t1 = 0.0, 1.0
+              for p, q in ((-dx, x1 - rx0), (dx, rx1 - x1), (-dy, y1 - ry0), (dy, ry1 - y1)):
+                  if abs(p) < 1e-300:
+                      if q < 0:
+                          return False
+                  else:
+                      t = q / p
+                      if p < 0:
+                          if t > t1:
+                              return False
+                          t0 = max(t0, t)
+                      else:
+                          if t < t0:
+                              return False
+                          t1 = min(t1, t)
+              return True
+          def tile_intersects_polygon(lon0, lat0, lon1, lat1, polys):
+              cx, cy = (lon0 + lon1) / 2, (lat0 + lat1) / 2
+              if any(point_in_polygon(cx, cy, p) for p in polys):
+                  return True
+              for px, py in [(lon0, lat0), (lon1, lat0), (lon0, lat1), (lon1, lat1)]:
+                  if any(point_in_polygon(px, py, p) for p in polys):
+                      return True
+              for poly in polys:
+                  for ring in poly:
+                      for px, py in ring:
+                          if lon0 <= px <= lon1 and lat0 <= py <= lat1:
+                              return True
+                      for i in range(len(ring) - 1):
+                          (ax, ay), (bx, by) = ring[i], ring[i + 1]
+                          if seg_intersects_rect(ax, ay, bx, by, lon0, lat0, lon1, lat1):
+                              return True
+              return False
 
-          jobs = []
-          for z in range(minz, maxz + 1):
-              x0, x1 = int(tx(west, z)), int(tx(east, z))
-              y0, y1 = int(ty(north, z)), int(ty(south, z))
-              for x in range(x0, x1 + 1):
-                  for y in range(y0, y1 + 1):
-                      jobs.append((z, x, y))
-          print(f"tiles to download: {len(jobs)} (z{minz}-{maxz})", flush=True)
+          def build_jobs(west, south, east, north, polys):
+              jobs = []
+              for z in range(minz, maxz + 1):
+                  x0, x1 = int(tx(west, z)), int(tx(east, z))
+                  y0, y1 = int(ty(north, z)), int(ty(south, z))
+                  for x in range(x0, x1 + 1):
+                      for y in range(y0, y1 + 1):
+                          if polys is not None:
+                              lon0, lat0, lon1, lat1 = tile_lonlat(x, y, z)
+                              if not tile_intersects_polygon(lon0, lat0, lon1, lat1, polys):
+                                  continue
+                          jobs.append((z, x, y))
+              return jobs
 
-          insert_lock = threading.Lock()
-          stats = {"ok": 0, "missing": 0, "failed": 0, "bytes": 0}
+          def build_one(slug, west, south, east, north, polys):
+              out = f"satellite-{slug}.mbtiles"
+              if os.path.exists(out):
+                  os.remove(out)
+              jobs = build_jobs(west, south, east, north, polys)
+              print(f"[{slug}] tiles to download: {len(jobs)} (z{minz}-{maxz})", flush=True)
+              con = sqlite3.connect(out)
+              con.execute("CREATE TABLE metadata (name text, value text)")
+              con.execute("CREATE TABLE tiles (zoom_level integer, tile_column integer, tile_row integer, tile_data blob)")
+              con.execute("CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)")
+              insert_lock = threading.Lock()
+              stats = {"ok": 0, "missing": 0, "failed": 0, "bytes": 0}
+              def fetch(job):
+                  z, x, y = job
+                  url = (
+                      f"https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-{year}_3857"
+                      f"/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg"
+                  )
+                  delay = 0.5
+                  for attempt in range(1, MAX_ATTEMPTS + 1):
+                      try:
+                          time.sleep(DELAY_SECONDS)
+                          req = urllib.request.Request(url, headers={"User-Agent": UA})
+                          with urllib.request.urlopen(req, timeout=60) as resp:
+                              data = resp.read()
+                          row = (1 << z) - 1 - y
+                          with insert_lock:
+                              con.execute(
+                                  "INSERT OR IGNORE INTO tiles VALUES (?,?,?,?)", (z, x, row, data)
+                              )
+                              stats["ok"] += 1
+                              stats["bytes"] += len(data)
+                          return
+                      except urllib.error.HTTPError as e:
+                          if e.code == 404:
+                              with insert_lock:
+                                  stats["missing"] += 1
+                              return
+                          if attempt == MAX_ATTEMPTS:
+                              with insert_lock:
+                                  stats["failed"] += 1
+                              print(f"[{slug}] FAILED {url}: HTTP {e.code}", flush=True)
+                              return
+                      except Exception as e:
+                          if attempt == MAX_ATTEMPTS:
+                              with insert_lock:
+                                  stats["failed"] += 1
+                              print(f"[{slug}] FAILED {url}: {e}", flush=True)
+                              return
+                      time.sleep(delay)
+                      delay *= 2
+              with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as ex:
+                  for i, _ in enumerate(ex.map(fetch, jobs), 1):
+                      if i % 2000 == 0:
+                          con.commit()
+                          print(f"[{slug}] ...{i}/{len(jobs)} tiles, {stats['bytes'] / 1e6:.1f} MB downloaded", flush=True)
+              con.commit()
+              meta = {
+                  "name": f"TIU Satellite {slug} (Sentinel-2 cloudless {year})",
+                  "format": "jpeg",
+                  "bounds": f"{west},{south},{east},{north}",
+                  "minzoom": str(minz),
+                  "maxzoom": str(maxz),
+                  "license": "CC BY-NC-SA 4.0",
+                  "year": year,
+                  "attribution": f"EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data {year})",
+              }
+              con.executemany("INSERT INTO metadata VALUES (?,?)", meta.items())
+              con.commit()
+              con.close()
+              print(f"[{slug}] downloaded ok={stats['ok']} missing(404)={stats['missing']} failed={stats['failed']} bytes={stats['bytes']}")
+              if stats["ok"] == 0:
+                  raise SystemExit(f"[{slug}] no tiles downloaded")
 
-          def fetch(job):
-              z, x, y = job
-              url = (
-                  f"https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-{year}_3857"
-                  f"/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg"
+          if mode == "governorates":
+              names = [s.strip() for s in os.environ.get("GOVERNORATES", "").split(",") if s.strip()]
+              req = urllib.request.Request(GEOJSON_URL, headers={"User-Agent": UA})
+              with urllib.request.urlopen(req, timeout=120) as resp:
+                  gj = json.load(resp)
+              by_name = {}
+              for f in gj["features"]:
+                  by_name[str(f["properties"].get("shapeName", "")).strip().lower()] = f
+              for requested in names:
+                  feature = by_name.get(requested.lower())
+                  if feature is None:
+                      raise SystemExit(f"governorate not found in geoBoundaries ADM1: {requested!r}")
+                  geom = feature["geometry"]
+                  polys = geom["coordinates"] if geom["type"] == "MultiPolygon" else [geom["coordinates"]]
+                  xs = [c[0] for poly in polys for ring in poly for c in ring]
+                  ys = [c[1] for poly in polys for ring in poly for c in ring]
+                  slug = re.sub(r"[^a-z0-9]+", "-", requested.lower()).strip("-")
+                  build_one(slug, min(xs), min(ys), max(xs), max(ys), polys)
+          else:
+              build_one(
+                  os.environ["SAT_NAME"].strip(),
+                  float(os.environ["WEST"]), float(os.environ["SOUTH"]),
+                  float(os.environ["EAST"]), float(os.environ["NORTH"]),
+                  None,
               )
-              delay = 0.5
-              for attempt in range(1, MAX_ATTEMPTS + 1):
-                  try:
-                      time.sleep(DELAY_SECONDS)
-                      req = urllib.request.Request(url, headers={"User-Agent": UA})
-                      with urllib.request.urlopen(req, timeout=60) as resp:
-                          data = resp.read()
-                      # MBTiles rows are stored with flipped Y.
-                      row = (1 << z) - 1 - y
-                      with insert_lock:
-                          con.execute(
-                              "INSERT OR IGNORE INTO tiles VALUES (?,?,?,?)", (z, x, row, data)
-                          )
-                          stats["ok"] += 1
-                          stats["bytes"] += len(data)
-                      return
-                  except urllib.error.HTTPError as e:
-                      if e.code == 404:
-                          with insert_lock:
-                              stats["missing"] += 1
-                          return
-                      if attempt == MAX_ATTEMPTS:
-                          with insert_lock:
-                              stats["failed"] += 1
-                          print(f"FAILED {url}: HTTP {e.code}", flush=True)
-                          return
-                  except Exception as e:  # transient network errors: back off and retry
-                      if attempt == MAX_ATTEMPTS:
-                          with insert_lock:
-                              stats["failed"] += 1
-                          print(f"FAILED {url}: {e}", flush=True)
-                          return
-                  time.sleep(delay)
-                  delay *= 2
-
-          with concurrent.futures.ThreadPoolExecutor(max_workers=CONCURRENCY) as ex:
-              for i, _ in enumerate(ex.map(fetch, jobs), 1):
-                  if i % 2000 == 0:
-                      con.commit()
-                      print(f"...{i}/{len(jobs)} tiles, {stats['bytes'] / 1e6:.1f} MB downloaded", flush=True)
-          con.commit()
-          meta = {
-              "name": f"TIU Satellite {os.environ['SAT_NAME'].strip()} (Sentinel-2 cloudless {year})",
-              "format": "jpeg",
-              "bounds": f"{west},{south},{east},{north}",
-              "minzoom": str(minz),
-              "maxzoom": str(maxz),
-              "license": "CC BY-NC-SA 4.0",
-              "year": year,
-              "attribution": f"EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data {year})",
-          }
-          con.executemany("INSERT INTO metadata VALUES (?,?)", meta.items())
-          con.commit()
-          con.close()
-          print(f"downloaded ok={stats['ok']} missing(404)={stats['missing']} failed={stats['failed']} bytes={stats['bytes']}")
-          if stats["ok"] == 0:
-              raise SystemExit("no tiles downloaded")
           PY
           ls -lh satellite-*.mbtiles
 
       - name: Convert MBTiles to PMTiles and report size
         env:
-          SAT_NAME: ${{ inputs.name }}
           YEAR: ${{ inputs.year }}
         run: |
           set -euo pipefail
-          OUT="satellite-${SAT_NAME}.pmtiles"
-          "$PMTILES_BIN" convert "satellite-${SAT_NAME}.mbtiles" "$OUT"
-          ls -lh "$OUT"
-          echo "SATELLITE_PMTILES_SIZE_BYTES=$(stat -c%s "$OUT")" >> "$GITHUB_STEP_SUMMARY"
-          echo "### Satellite PMTiles size" >> "$GITHUB_STEP_SUMMARY"
-          echo "`$OUT`: $(stat -c%s "$OUT") bytes ($(du -h "$OUT" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Satellite PMTiles sizes" >> "$GITHUB_STEP_SUMMARY"
+          for mb in satellite-*.mbtiles; do
+            OUT="${mb%.mbtiles}.pmtiles"
+            "$PMTILES_BIN" convert "$mb" "$OUT"
+            ls -lh "$OUT"
+            echo "- `$OUT`: $(stat -c%s "$OUT") bytes ($(du -h "$OUT" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+          done
           echo "License: CC BY-NC-SA 4.0 — non-commercial use only" >> "$GITHUB_STEP_SUMMARY"
           echo "Attribution: EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH (Contains modified Copernicus Sentinel data ${YEAR})" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify archive (zooms, bounds, raster type)
+      - name: Verify archives (zooms, bounds, raster type, metadata)
         env:
-          SAT_NAME: ${{ inputs.name }}
-          WEST: ${{ inputs.west }}
-          SOUTH: ${{ inputs.south }}
-          EAST: ${{ inputs.east }}
-          NORTH: ${{ inputs.north }}
           MINZOOM: ${{ inputs.minzoom }}
           MAXZOOM: ${{ inputs.maxzoom }}
           YEAR: ${{ inputs.year }}
         run: |
           set -euo pipefail
-          OUT="satellite-${SAT_NAME}.pmtiles"
-          "$PMTILES_BIN" verify "$OUT"
-          YEAR="${YEAR}" python3 - <<'PY'
-          import os, sqlite3, sys
-          year = os.environ["YEAR"]
-          meta = dict(sqlite3.connect(f"satellite-{os.environ['SAT_NAME']}.mbtiles").execute("SELECT name, value FROM metadata"))
-          expected_attribution = (
-              "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH "
-              f"(Contains modified Copernicus Sentinel data {year})"
-          )
-          if meta.get("license") != "CC BY-NC-SA 4.0":
-              sys.exit(f"license mismatch: {meta.get('license')!r} != CC BY-NC-SA 4.0")
-          if meta.get("year") != year:
-              sys.exit(f"year mismatch: {meta.get('year')!r} != {year!r}")
-          if meta.get("attribution") != expected_attribution:
-              sys.exit(f"attribution mismatch: {meta.get('attribution')!r} != {expected_attribution!r}")
-          print(f"OK: license/year/attribution metadata for {year}")
-          PY
-          "$PMTILES_BIN" show "$OUT" --header-json > header.json
-          python3 - <<'PY'
-          import json, os, sys
-          h = json.load(open("header.json"))
-          minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
-          if h["minzoom"] != minz or h["maxzoom"] != maxz:
-              sys.exit(f"zoom mismatch: header z{h['minzoom']}-{h['maxzoom']} != requested z{minz}-{maxz}")
-          if str(h["tile_type"]).lower() not in ("jpeg", "png", "webp", "jpg"):
-              sys.exit(f"expected raster tiles, got tile_type={h['tile_type']!r}")
-          west, south = float(os.environ["WEST"]), float(os.environ["SOUTH"])
-          east, north = float(os.environ["EAST"]), float(os.environ["NORTH"])
-          hw, hs, he, hn = h["bounds"]
-          if not (hw <= west + 1e-6 and hs <= south + 1e-6
-                  and he >= east - 1e-6 and hn >= north - 1e-6):
-              sys.exit(f"header bounds {hw},{hs},{he},{hn} do not cover requested bbox")
-          print(f"OK: raster z{minz}-{maxz}, bounds cover requested bbox")
-          PY
+          for OUT in satellite-*.pmtiles; do
+            echo "== verifying $OUT =="
+            "$PMTILES_BIN" verify "$OUT"
+            BASE="${OUT%.pmtiles}"
+            YEAR="${YEAR}" MB="$BASE.mbtiles" python3 - <<'PY'
+            import os, sqlite3, sys
+            year = os.environ["YEAR"]
+            meta = dict(sqlite3.connect(os.environ["MB"]).execute("SELECT name, value FROM metadata"))
+            expected_attribution = (
+                "EOxCloudless https://cloudless.eox.at by EOX IT Services GmbH "
+                f"(Contains modified Copernicus Sentinel data {year})"
+            )
+            if meta.get("license") != "CC BY-NC-SA 4.0":
+                sys.exit(f"license mismatch: {meta.get('license')!r} != CC BY-NC-SA 4.0")
+            if meta.get("year") != year:
+                sys.exit(f"year mismatch: {meta.get('year')!r} != {year!r}")
+            if meta.get("attribution") != expected_attribution:
+                sys.exit(f"attribution mismatch: {meta.get('attribution')!r} != {expected_attribution!r}")
+            print(f"OK: license/year/attribution metadata for {year}")
+            PY
+            "$PMTILES_BIN" show "$OUT" --header-json > "header-${BASE}.json"
+            BASE="$BASE" python3 - <<'PY'
+            import json, os, sqlite3, sys
+            base = os.environ["BASE"]
+            h = json.load(open(f"header-{base}.json"))
+            minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
+            if h["minzoom"] != minz or h["maxzoom"] != maxz:
+                sys.exit(f"[{base}] zoom mismatch: header z{h['minzoom']}-{h['maxzoom']} != requested z{minz}-{maxz}")
+            if str(h["tile_type"]).lower() not in ("jpeg", "png", "webp", "jpg"):
+                sys.exit(f"[{base}] expected raster tiles, got tile_type={h['tile_type']!r}")
+            bounds = dict(sqlite3.connect(f"{base}.mbtiles").execute("SELECT name, value FROM metadata"))["bounds"]
+            west, south, east, north = (float(v) for v in bounds.split(","))
+            hw, hs, he, hn = h["bounds"]
+            if not (hw <= west + 1e-6 and hs <= south + 1e-6
+                    and he >= east - 1e-6 and hn >= north - 1e-6):
+                sys.exit(f"[{base}] header bounds {hw},{hs},{he},{hn} do not cover requested bbox {bounds}")
+            print(f"[{base}] OK: raster z{minz}-{maxz}, bounds cover requested bbox")
+            PY
+          done
 
       - name: Upload satellite artifact
         uses: actions/upload-artifact@v4
         with:
-          name: satellite-${{ inputs.name }}
-          path: satellite-${{ inputs.name }}.pmtiles
+          name: satellite-${{ inputs.mode == 'governorates' && 'governorates' || inputs.name }}
+          path: satellite-*.pmtiles
           if-no-files-found: error
           retention-days: 90
