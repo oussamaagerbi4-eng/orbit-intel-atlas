@@ -425,9 +425,17 @@ jobs:
           minz, maxz = int(os.environ["MINZOOM"]), int(os.environ["MAXZOOM"])
           if h["minzoom"] != minz or h["maxzoom"] != maxz:
               sys.exit(f"[{base}] zoom mismatch: header z{h['minzoom']}-{h['maxzoom']} != requested z{minz}-{maxz}")
-          if str(h["tile_type"]).lower() not in ("jpeg", "png", "webp", "jpg"):
-              sys.exit(f"[{base}] expected raster tiles, got tile_type={h['tile_type']!r}")
-          bounds = dict(sqlite3.connect(f"{base}.mbtiles").execute("SELECT name, value FROM metadata"))["bounds"]
+          meta = dict(sqlite3.connect(f"{base}.mbtiles").execute("SELECT name, value FROM metadata"))
+          bounds = meta["bounds"]
+          tile_type = str(h.get("tile_type", "")).lower()
+          fmt = str(meta.get("format", "")).lower()
+          # go-pmtiles reports tile_type='' for JPEG archives, so the
+          # authoritative raster signal is the MBTiles format metadata.
+          # Vector (mvt) tiles are rejected explicitly either way.
+          if tile_type in ("mvt", "1") or fmt in ("mvt", "vector"):
+              sys.exit(f"[{base}] expected raster tiles, got vector tile_type={h.get('tile_type')!r} format={fmt!r}")
+          if fmt not in ("jpeg", "jpg", "png", "webp"):
+              sys.exit(f"[{base}] expected raster mbtiles format (jpeg/png/webp), got format={fmt!r} tile_type={h.get('tile_type')!r}")
           west, south, east, north = (float(v) for v in bounds.split(","))
           hw, hs, he, hn = h["bounds"]
           if not (hw <= west + 1e-6 and hs <= south + 1e-6
