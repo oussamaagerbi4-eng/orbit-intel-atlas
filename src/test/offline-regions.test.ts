@@ -3,15 +3,20 @@ import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 import { describe, expect, it } from "vitest";
 
 import {
+  REGION_ATTRIBUTION,
   RegionImportError,
+  SATELLITE_ATTRIBUTION,
   boundsContainPoint,
   boundsOverlap,
   deleteRegion,
   getRegionBlob,
   importRegionFile,
+  importSatelliteFile,
+  isRasterRegion,
   listRegions,
   regionSymbolsVisible,
   regionsRenderSignature,
+  setRegionOpacity,
   setRegionVisible,
   sortRegionsForStacking,
   type OfflineRegionMeta,
@@ -155,6 +160,31 @@ describe("region import/store", () => {
     await expect(importRegionFile(wrongExt)).rejects.toMatchObject({ reason: "not-pmtiles" });
   });
 
+  it("imports raster satellite PMTiles, rejects vector there, and persists clamped opacity", async () => {
+    const imported = await importSatelliteFile(
+      regionFile({ tileType: 3, maxZoom: 13 }, "satellite-tunisia.pmtiles"),
+    );
+    expect(imported.kind).toBe("raster");
+    expect(isRasterRegion(imported)).toBe(true);
+    expect(imported.opacity).toBe(1);
+    expect(imported.maxZoom).toBe(13);
+    expect(SATELLITE_ATTRIBUTION).toBe(
+      "Sentinel-2 cloudless - https://s2maps.eu by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 & 2017)",
+    );
+    expect(REGION_ATTRIBUTION).toContain("OpenStreetMap");
+
+    await expect(importSatelliteFile(regionFile({}, "vector.pmtiles"))).rejects.toMatchObject({
+      reason: "vector",
+    });
+
+    await setRegionOpacity(imported.id, 0.456);
+    expect((await listRegions()).find((r) => r.id === imported.id)?.opacity).toBe(0.46);
+    await setRegionOpacity(imported.id, 7);
+    expect((await listRegions()).find((r) => r.id === imported.id)?.opacity).toBe(1);
+    await setRegionOpacity(imported.id, -2);
+    expect((await listRegions()).find((r) => r.id === imported.id)?.opacity).toBe(0);
+  });
+
   it("visibility toggles persist and deletion removes meta + blob", async () => {
     const imported = await importRegionFile(regionFile({}, "region-toggle.pmtiles"));
     await setRegionVisible(imported.id, false);
@@ -168,6 +198,14 @@ describe("region import/store", () => {
 });
 
 describe("stacking and symbol rules", () => {
+  it("excludes raster satellite regions from vector stacking", () => {
+    const sat = meta({ id: "sat", kind: "raster", opacity: 0.7, minZoom: 0, maxZoom: 13 });
+    const vec = meta({ id: "vec", kind: "vector", minZoom: 0, maxZoom: 11 });
+    const legacy = meta({ id: "legacy", minZoom: 0, maxZoom: 11 });
+    expect(sortRegionsForStacking([sat, vec, legacy]).map((r) => r.id)).toEqual(["vec", "legacy"]);
+    expect(isRasterRegion(legacy)).toBe(false);
+  });
+
   const base = meta({ id: "base", minZoom: 0, maxZoom: 11, importedAt: 1 });
   const tunis = meta({
     id: "tunis",
