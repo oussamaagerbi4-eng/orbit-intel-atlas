@@ -284,7 +284,7 @@ jobs:
                   os.remove(out)
               jobs = build_jobs(west, south, east, north, polys)
               print(f"[{slug}] tiles to download: {len(jobs)} (z{minz}-{maxz})", flush=True)
-              con = sqlite3.connect(out)
+              con = sqlite3.connect(out, check_same_thread=False)
               con.execute("CREATE TABLE metadata (name text, value text)")
               con.execute("CREATE TABLE tiles (zoom_level integer, tile_column integer, tile_row integer, tile_data blob)")
               con.execute("CREATE UNIQUE INDEX tile_index ON tiles (zoom_level, tile_column, tile_row)")
