@@ -36,7 +36,7 @@ import {
   type MarkerIconId,
   type RouteLineStyle,
 } from '@/lib/dataStore';
-import { importFile, retrieveFileBlob } from '@/lib/fileService';
+import { hashBlob, importFile, retrieveFileBlob } from '@/lib/fileService';
 import { Modal } from '@/components/Modal';
 import { MapReportPanel } from '@/components/MapReportPanel';
 import { LayerManager, type LayerItemRef } from '@/components/LayerManager';
@@ -49,6 +49,7 @@ import {
   cleanupUnusedPhoto,
   releaseAllMarkerPhotoUrls,
   resolveMarkerPhotoUrl,
+  storeMarkerPhoto,
 } from '@/lib/markerPhotos';
 import { renderHeatToCanvas, sampleHeatPoints } from '@/lib/heat';
 import {
@@ -92,7 +93,16 @@ import {
   routeDistance,
 } from '@/lib/geo';
 import { TUNISIA_BORDER_POLYGON, TUNISIA_CORRIDORS, TUNISIA_PLACES, searchTunisiaPlaces, type TunisiaPlace } from '@/lib/tunisiaData';
-import { exportGeoToKml, importKmlOrKmzFile } from '@/lib/kml';
+import {
+  exportGeoToKml,
+  findDuplicateKmlImport,
+  importKmlOrKmzFile,
+  kmlIconForImageName,
+  MAX_KML_FILE_BYTES,
+  type KmlImportResult,
+  type KmlImportUndo,
+  type KmlSkippedItem,
+} from '@/lib/kml';
 import { circleArea, circleRing, isVisible } from '@/lib/geo3d';
 import {
   OFFLINE_REGION_PACKS,
@@ -252,6 +262,16 @@ export function GeoPage() {
   const [pendingMapFile, setPendingMapFile] = useState<globalThis.File | null>(null);
   const [offlineOpen, setOfflineOpen] = useState(false);
   const kmlInputRef = useRef<HTMLInputElement>(null);
+  const [kmlReport, setKmlReport] = useState<{
+    summary: KmlImportResult['summary'];
+    skipped: KmlSkippedItem[];
+    undo: KmlImportUndo;
+  } | null>(null);
+  const [pendingKmlDuplicate, setPendingKmlDuplicate] = useState<{
+    res: KmlImportResult;
+    hash: string;
+    fileName: string;
+  } | null>(null);
 
   // Layered offline regions (vector PMTiles) stacked over the standard base.
   const regionLayersRef = useRef<Array<L.Layer & { regionId?: string }>>([]);
@@ -703,7 +723,7 @@ export function GeoPage() {
     if (!vis.polygons) return;
     for (const p of data.polygons) {
       if (!isVisible(p, data.geoFolders)) continue;
-      L.polygon(p.points, { color: p.color, weight: 2, fillOpacity: 0.15, bubblingMouseEvents: false })
+      L.polygon(p.holes?.length ? [p.points, ...p.holes] : p.points, { color: p.color, weight: 2, fillOpacity: 0.15, bubblingMouseEvents: false })
         .bindTooltip(`${escapeHtml(p.name)} — ${formatArea(polygonAreaSqMeters(p.points), lang, settings.areaUnit)}`, { sticky: true })
         .addTo(g);
     }
@@ -1077,26 +1097,104 @@ export function GeoPage() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  async function onKmlFile(file: globalThis.File | undefined) {
-    if (!file) return;
-    const res = await importKmlOrKmzFile(file);
-    if (!res.ok) {
-      showToast(t(lang, res.error === 'no_features' ? 'kmlNothing' : 'kmlInvalid'));
-      return;
+  async function proceedKmlImport(res: KmlImportResult, hash: string, fileName: string) {
+    // Store each KMZ icon image once as its own marker-owned file (never
+    // deduped onto a user file); markers fall back to the closest built-in
+    // icon when storage fails.
+    const photoByKey = new Map<string, string>();
+    for (const img of res.images) {
+      const stored = await storeMarkerPhoto(
+        new globalThis.File([img.blob], img.name, { type: img.blob.type || 'image/png' }),
+      );
+      if (stored.ok) photoByKey.set(img.key, stored.photoId);
     }
+    const iconByMarker = new Map(res.markerIcons.map((e) => [e.markerId, e.imageKey]));
+    const markers = res.markers.map((m) => {
+      const key = iconByMarker.get(m.id);
+      const photoId = key ? photoByKey.get(key) : undefined;
+      if (photoId) return { ...m, photoId };
+      const img = key ? res.images.find((i) => i.key === key) : undefined;
+      return img ? { ...m, icon: kmlIconForImageName(img.name) } : m;
+    });
+    const photoIds = [...photoByKey.values()];
     const saved = await mutate((d) => ({
       ...d,
-      bookmarks: [...d.bookmarks, ...res.markers],
+      bookmarks: [...d.bookmarks, ...markers],
       routes: [...d.routes, ...res.routes],
       polygons: [...d.polygons, ...res.polygons],
+      geoFolders: [...d.geoFolders, ...res.folders],
+      kmlImports: [
+        ...(hash ? [{ hash, name: fileName, at: Date.now() }] : []),
+        ...(d.kmlImports ?? []),
+      ].slice(0, 50),
     }));
+    if (!saved) {
+      await cleanupUnusedOwnedFiles(photoIds, data.bookmarks);
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
+    setKmlReport({
+      summary: res.summary,
+      skipped: res.skipped,
+      undo: {
+        markerIds: markers.map((m) => m.id),
+        routeIds: res.routes.map((r) => r.id),
+        polygonIds: res.polygons.map((p) => p.id),
+        folderIds: res.folders.map((f) => f.id),
+        photoIds,
+      },
+    });
     const all: LatLng[] = [
-      ...res.markers.map((m) => [m.lat, m.lng] as LatLng),
+      ...markers.map((m) => [m.lat, m.lng] as LatLng),
       ...res.routes.flatMap((r) => r.points),
       ...res.polygons.flatMap((p) => p.points),
     ];
     if (all.length) mapRef.current?.fitBounds(L.latLngBounds(all), { padding: [30, 30], maxZoom: 14 });
-    if (saved) showToast(`${t(lang, 'kmlImported')}: ${res.markers.length + res.routes.length + res.polygons.length}`);
+    showToast(`${t(lang, 'kmlImported')}: ${markers.length + res.routes.length + res.polygons.length}`);
+  }
+
+  async function undoKmlImport() {
+    const report = kmlReport;
+    if (!report) return;
+    const u = report.undo;
+    const saved = await mutate((d) => ({
+      ...d,
+      bookmarks: d.bookmarks.filter((b) => !u.markerIds.includes(b.id)),
+      routes: d.routes.filter((r) => !u.routeIds.includes(r.id)),
+      polygons: d.polygons.filter((p) => !u.polygonIds.includes(p.id)),
+      geoFolders: d.geoFolders.filter((f) => !u.folderIds.includes(f.id)),
+    }));
+    if (!saved) return;
+    const remaining = data.bookmarks.filter((b) => !u.markerIds.includes(b.id));
+    await cleanupUnusedOwnedFiles(u.photoIds, remaining);
+    setKmlReport(null);
+    showToast(t(lang, 'undoApplied'));
+  }
+
+  async function onKmlFile(file: globalThis.File | undefined) {
+    if (!file) return;
+    if (file.size > MAX_KML_FILE_BYTES) {
+      showToast(t(lang, 'kmlTooLarge'));
+      return;
+    }
+    let hash = '';
+    try {
+      hash = await hashBlob(file);
+    } catch {
+      hash = '';
+    }
+    const res = await importKmlOrKmzFile(file);
+    if (!res.ok) {
+      showToast(
+        t(lang, res.error === 'no_features' ? 'kmlNothing' : res.error === 'too_large' ? 'kmlTooLarge' : 'kmlInvalid'),
+      );
+      return;
+    }
+    if (hash && findDuplicateKmlImport(data.kmlImports, hash)) {
+      setPendingKmlDuplicate({ res, hash, fileName: file.name });
+      return;
+    }
+    await proceedKmlImport(res, hash, file.name);
   }
 
   // --- Custom image maps (now kept on the device) ---
@@ -1402,6 +1500,48 @@ export function GeoPage() {
                 e.target.value = '';
               }}
             />
+            {kmlReport && (
+              <div className="mt-3 rounded-xl bg-accent-500/10 border border-accent-500/30 p-3 text-xs space-y-1.5" role="status">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">{t(lang, 'kmlImportSummary')}</span>
+                  <span className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => void undoKmlImport()}
+                      className="flex items-center gap-1 px-2 py-1 rounded-md bg-accent-600 text-white text-[11px] font-medium"
+                    >
+                      <Undo2 size={12} />
+                      {t(lang, 'kmlUndoImport')}
+                    </button>
+                    <button
+                      onClick={() => setKmlReport(null)}
+                      aria-label={t(lang, 'close')}
+                      className="p-1 rounded-md text-surface-400 hover:text-accent-500"
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                </div>
+                <p>
+                  {t(lang, 'kmlPoints')}: {kmlReport.summary.points} · {t(lang, 'kmlLines')}:{' '}
+                  {kmlReport.summary.lines} · {t(lang, 'kmlZones')}: {kmlReport.summary.zones} ·{' '}
+                  {t(lang, 'foldersLabel')}: {kmlReport.summary.folders}
+                </p>
+                {kmlReport.skipped.length > 0 && (
+                  <div>
+                    <p className="font-medium">
+                      {t(lang, 'kmlSkippedTitle')} ({kmlReport.skipped.length})
+                    </p>
+                    <ul className="max-h-28 overflow-y-auto">
+                      {kmlReport.skipped.map((s, i) => (
+                        <li key={i}>
+                          {s.kind}: {s.name}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           <OfflineRegionsPanel lang={lang} onChanged={() => void reloadRegions()} />
@@ -1732,6 +1872,20 @@ export function GeoPage() {
         message={t(lang, 'confirmDeleteItem')}
         onConfirm={confirmRemoveItem}
         onCancel={() => setPendingDelete(null)}
+      />
+
+      <ConfirmDialog
+        open={!!pendingKmlDuplicate}
+        title={t(lang, 'kmlDuplicateTitle')}
+        message={t(lang, 'kmlDuplicateMsg').replace('{name}', pendingKmlDuplicate?.fileName ?? '')}
+        confirmLabel={t(lang, 'kmlImportAsCopy')}
+        danger={false}
+        onConfirm={() => {
+          const pending = pendingKmlDuplicate;
+          setPendingKmlDuplicate(null);
+          if (pending) void proceedKmlImport(pending.res, pending.hash, pending.fileName);
+        }}
+        onCancel={() => setPendingKmlDuplicate(null)}
       />
     </div>
   );

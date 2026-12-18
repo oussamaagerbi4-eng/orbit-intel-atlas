@@ -74,6 +74,13 @@ export type MarkerIconId = 'crosshair' | 'shield' | 'eye' | 'flag' | 'radio' | '
 export type RouteLineStyle = 'solid' | 'dashed' | 'dotted';
 export type MapBaseLayer = 'standard' | 'aerial' | 'terrain';
 
+export interface KmlImportRecord {
+  /** Content hash (fileService.hashBlob) of the imported .kml/.kmz file. */
+  hash: string;
+  name: string;
+  at: number;
+}
+
 export interface MapBookmark {
   id: string;
   name: string;
@@ -123,6 +130,8 @@ export interface GeoPolygon {
   category: GeoCategory;
   color: string;
   points: Array<[number, number]>;
+  /** Optional/additive KML polygon holes (inner rings); absent = filled polygon. */
+  holes?: Array<Array<[number, number]>>;
   createdAt: number;
   updatedAt: number;
   folderId?: string;
@@ -256,6 +265,8 @@ export interface AppData {
   mapReportSettings?: MapReportSettings;
   /** Optional/additive: pending folder undo; older records have none. */
   pendingCenterUndo?: PendingCenterUndo | null;
+  /** Optional/additive: KML/KMZ import fingerprints for duplicate detection. */
+  kmlImports?: KmlImportRecord[];
   language: 'ar' | 'fr';
   theme: 'dark' | 'light';
 }
@@ -498,6 +509,18 @@ export async function loadAppData(): Promise<AppData> {
     mapReportSettings: sanitizeMapReportSettings(stored?.mapReportSettings),
     // Pending folder undo is additive: malformed/absent values drop to null.
     pendingCenterUndo: sanitizePendingCenterUndo(stored?.pendingCenterUndo),
+    kmlImports: Array.isArray(stored?.kmlImports)
+      ? stored.kmlImports
+          .filter(
+            (r): r is KmlImportRecord =>
+              !!r &&
+              typeof r === 'object' &&
+              typeof (r as KmlImportRecord).hash === 'string' &&
+              typeof (r as KmlImportRecord).name === 'string' &&
+              typeof (r as KmlImportRecord).at === 'number',
+          )
+          .slice(0, 50)
+      : [],
   };
 }
 

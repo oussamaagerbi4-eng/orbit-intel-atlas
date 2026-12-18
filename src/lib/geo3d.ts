@@ -123,7 +123,12 @@ export function buildGeoJson(params: {
         properties: { id: p.id, kind: "zone", color: p.color, selected: sel("zone", p.id) },
         geometry: {
           type: "Polygon" as const,
-          coordinates: [[...p.points, p.points[0]!].map(([la, ln]) => [ln, la])],
+          coordinates: [
+            [...p.points, p.points[0]!].map(([la, ln]) => [ln, la]),
+            ...(p.holes ?? []).map((hole) =>
+              [...hole, hole[0]!].map(([la, ln]) => [ln, la]),
+            ),
+          ].filter((ring) => ring.length >= 4),
         },
       })),
     ...params.circles
