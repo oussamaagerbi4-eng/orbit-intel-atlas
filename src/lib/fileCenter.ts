@@ -296,7 +296,46 @@ export function centerFolderAncestors(folders: Folder[], targetId: string | null
   return chain;
 }
 
+/**
+ * Unified PowerPoint discovery rule (Presentations screen, FileBrowser and
+ * Dashboard counts): a supported macro-free presentation file that is not
+ * a File-Center-only import. Module ownership does not matter here — a
+ * PPT/PPTX saved from Workspace is still a presentation — while
+ * centerOnly imports stay exclusive to the unified library.
+ */
+export function isPresentationFile(file: StoredFile): boolean {
+  if (file.centerOnly) return false;
+  const ext = extOf(file.name);
+  return ext === "ppt" || ext === "pptx";
+}
+
 export type CenterFolderNameError = "empty" | "invalid" | "duplicate";
+
+/**
+ * Folder-name validation for any folder scope: non-empty, no invalid
+ * characters, and unique among siblings under the same parent in that
+ * scope (trimmed, case-insensitive).
+ */
+export function moduleFolderNameError(
+  name: string,
+  folders: Folder[],
+  scope: Folder["scope"],
+  parentId: string | null,
+  excludeFolderId?: string,
+): CenterFolderNameError | null {
+  const trimmed = name.trim();
+  if (!trimmed) return "empty";
+  if (fileNameError(trimmed)) return "invalid";
+  const wanted = trimmed.toLowerCase();
+  const duplicate = folders.some(
+    (f) =>
+      f.scope === scope &&
+      f.id !== excludeFolderId &&
+      (f.parentId ?? null) === parentId &&
+      f.name.trim().toLowerCase() === wanted,
+  );
+  return duplicate ? "duplicate" : null;
+}
 
 /**
  * Validates a center-folder name for create/rename: non-empty, no invalid

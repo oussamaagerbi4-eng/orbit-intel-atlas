@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   deleteStoredFile,
+  deleteStoredFilesBulk,
   importFile,
+  moveStoredFilesBulk,
   retrieveFileBlob,
   updateStoredFile,
 } from "@/lib/fileService";
@@ -51,6 +53,15 @@ vi.mock("@/lib/fileStore", () => ({
     fake.bulkCalls += 1;
     if (fake.failBulk) throw new Error("QuotaExceededError");
     for (const f of files) fake.files.set(f.id, { blob: f.blob, name: f.name });
+    for (const d of data) fake.data.set(d.id, structuredClone(d.value));
+  },
+  deleteFilesAndDataBulk: async (
+    fileIds: string[],
+    data: Array<{ id: string; value: unknown }>,
+  ) => {
+    fake.bulkCalls += 1;
+    if (fake.failBulk) throw new Error("QuotaExceededError");
+    for (const id of fileIds) fake.files.delete(id);
     for (const d of data) fake.data.set(d.id, structuredClone(d.value));
   },
   listFileBlobRecords: async () =>
@@ -234,5 +245,48 @@ describe("importFile protection (R6 Phase 1)", () => {
         .map((f) => f.id)
         .sort(),
     );
+  });
+
+  it("bulk delete is atomic: success removes records+blobs, failure removes nothing", async () => {
+    const a = await importFile(makeFile("a.pptx", "aaa"), "presentation", null);
+    const b = await importFile(makeFile("b.pptx", "bbb"), "presentation", null);
+    const keep = await importFile(makeFile("keep.pptx", "keep"), "presentation", null);
+    expect(a.ok && b.ok && keep.ok).toBe(true);
+
+    fake.failBulk = true;
+    await expect(deleteStoredFilesBulk([a.file!.id, b.file!.id])).rejects.toThrow(/QuotaExceeded/);
+    expect(storedList()).toHaveLength(3);
+    expect(fake.files.size).toBe(3);
+
+    fake.failBulk = false;
+    await deleteStoredFilesBulk([a.file!.id, b.file!.id]);
+    expect(storedList().map((f) => f.id)).toEqual([keep.file!.id]);
+    expect([...fake.files.keys()]).toEqual([keep.file!.id]);
+    expect(await (await retrieveFileBlob(keep.file!.id))!.text()).toBe("keep");
+
+    // Missing ids are validated before any deletion starts.
+    await expect(deleteStoredFilesBulk([keep.file!.id, "missing-id"])).rejects.toThrow(/missing/i);
+    expect(storedList().map((f) => f.id)).toEqual([keep.file!.id]);
+    expect(fake.files.size).toBe(1);
+  });
+
+  it("bulk move updates all folders in one write; failure leaves every folder unchanged", async () => {
+    const a = await importFile(makeFile("a.pptx", "aaa"), "presentation", "pf1");
+    const b = await importFile(makeFile("b.pptx", "bbb"), "presentation", "pf1");
+    expect(a.ok && b.ok).toBe(true);
+
+    fake.failPutData = true;
+    await expect(moveStoredFilesBulk([a.file!.id, b.file!.id], "pf2")).rejects.toThrow();
+    const afterFail = storedList() as unknown as Array<{ id: string; folderId: string | null }>;
+    expect(afterFail.find((f) => f.id === a.file!.id)?.folderId).toBe("pf1");
+    expect(afterFail.find((f) => f.id === b.file!.id)?.folderId).toBe("pf1");
+
+    fake.failPutData = false;
+    const next = await moveStoredFilesBulk([a.file!.id, b.file!.id], "pf2");
+    expect(next.find((f) => f.id === a.file!.id)?.folderId).toBe("pf2");
+    expect(next.find((f) => f.id === b.file!.id)?.folderId).toBe("pf2");
+    expect(await (await retrieveFileBlob(a.file!.id))!.text()).toBe("aaa");
+
+    await expect(moveStoredFilesBulk(["missing-id"], null)).rejects.toThrow(/missing/i);
   });
 });

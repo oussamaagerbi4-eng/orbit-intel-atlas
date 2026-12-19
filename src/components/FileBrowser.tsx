@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Upload,
   FolderPlus,
@@ -21,6 +21,9 @@ import {
   Archive,
   ArchiveRestore,
   ExternalLink,
+  CheckSquare,
+  Square,
+  Lock,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { t, type TranslationKey } from '@/lib/i18n';
@@ -28,7 +31,10 @@ import { openFileExternally, type ExternalOpenStatus } from '@/lib/externalOpen'
 import {
   importFile,
   deleteStoredFile,
+  deleteStoredFilesBulk,
+  moveStoredFilesBulk,
   updateStoredFile,
+  extOf,
   formatBytes,
   listStoredFiles,
   retrieveFileBlob,
@@ -36,7 +42,12 @@ import {
   type StoredFile,
 } from '@/lib/fileService';
 import { uid, type Folder as FolderType } from '@/lib/dataStore';
-import { fileReferences } from '@/lib/fileCenter';
+import {
+  fileNameError,
+  fileReferences,
+  isPresentationFile,
+  moduleFolderNameError,
+} from '@/lib/fileCenter';
 import { FileTypeIcon } from '@/components/FileTypeIcon';
 import { EmptyState } from '@/components/EmptyState';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -101,19 +112,59 @@ export function FileBrowser({
   const [showArchived, setShowArchived] = useState(false);
   const [notesTarget, setNotesTarget] = useState<StoredFile | null>(null);
   const [notesValue, setNotesValue] = useState('');
+  const [renameError, setRenameError] = useState<string | null>(null);
+  const [newFolderError, setNewFolderError] = useState<string | null>(null);
+  const [folderRenameTarget, setFolderRenameTarget] = useState<FolderType | null>(null);
+  const [folderRenameValue, setFolderRenameValue] = useState('');
+  const [folderRenameError, setFolderRenameError] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [folderId]);
 
   const folders = data.folders.filter((f) => f.scope === module);
   const subFolders = folders.filter((f) => f.parentId === folderId);
 
+  const presentationFolderIds = useMemo(
+    () => new Set(folders.map((f) => f.id)),
+    [folders],
+  );
+  // In Presentations, discovery is by unified presentation classification
+  // (any module's macro-free PPT/PPTX, never centerOnly) so Workspace-saved
+  // decks also appear here; files whose folder belongs to another module
+  // count as root items in this view.
+  const effectiveFolderId = (f: StoredFile): string | null =>
+    module === 'presentation'
+      ? f.folderId && presentationFolderIds.has(f.folderId)
+        ? f.folderId
+        : null
+      : (f.folderId ?? null);
+  const isProtectedFile = (f: StoredFile): boolean =>
+    !!f.markerOwned || fileReferences(f.id, data).length > 0;
+
   const visible = useMemo(() => {
     // File Center imports (centerOnly) belong to File Center only; legacy
     // module files (absent flag) keep appearing in their module as before.
-    const moduleFiles = files.filter((f) => f.moduleId === module && !f.centerOnly);
-    let list = moduleFiles.filter((f) => f.folderId === folderId);
+    const moduleFiles =
+      module === 'presentation'
+        ? files.filter(isPresentationFile)
+        : files.filter((f) => f.moduleId === module && !f.centerOnly);
+    const inFolder = (f: StoredFile) =>
+      module === 'presentation'
+        ? f.folderId && presentationFolderIds.has(f.folderId)
+          ? f.folderId
+          : null
+        : (f.folderId ?? null);
+    let list = moduleFiles.filter((f) => inFolder(f) === folderId);
     if (query.trim()) {
       const q = query.trim().toLowerCase();
-      list = moduleFiles.filter((f) => f.name.toLowerCase().includes(q));
+      // Folder-scoped inside a folder; global across the module at root.
+      const pool = folderId === null ? moduleFiles : list;
+      list = pool.filter((f) => f.name.toLowerCase().includes(q));
     }
     if (favOnly) list = list.filter((f) => f.favorite);
     if (allowArchive && !showArchived) list = list.filter((f) => !f.archived);
@@ -124,7 +175,72 @@ export function FileBrowser({
       return b.updatedAt - a.updatedAt;
     });
     return sorted;
-  }, [files, module, folderId, query, favOnly, sortKey, allowArchive, showArchived]);
+  }, [files, module, folderId, query, favOnly, sortKey, allowArchive, showArchived, presentationFolderIds]);
+
+  const selectableVisible = visible.filter((f) => !isProtectedFile(f));
+  const selectedVisible = visible.filter((f) => selectedIds.has(f.id) && !isProtectedFile(f));
+  const allSelectableSelected =
+    selectableVisible.length > 0 && selectableVisible.every((f) => selectedIds.has(f.id));
+
+  function toggleSelect(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleSelectAll() {
+    if (allSelectableSelected) setSelectedIds(new Set());
+    else setSelectedIds(new Set(selectableVisible.map((f) => f.id)));
+  }
+
+  async function handleBulkMove(destination: string | null) {
+    const targets = selectedVisible.filter((f) => effectiveFolderId(f) !== destination);
+    if (targets.length === 0) {
+      setBulkMoveOpen(false);
+      return;
+    }
+    if (destination !== null && !folders.some((f) => f.id === destination)) {
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
+    let next: StoredFile[];
+    try {
+      next = await moveStoredFilesBulk(
+        targets.map((f) => f.id),
+        destination,
+      );
+    } catch {
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
+    setFiles(() => next);
+    setBulkMoveOpen(false);
+    setSelectedIds(new Set());
+    void logActivity('move', `${targets.length} ${t(lang, 'files')}`, t(lang, 'fileMoved'));
+    showToast(t(lang, 'fileMoved'));
+  }
+
+  async function handleBulkDelete() {
+    const targets = selectedVisible;
+    if (targets.length === 0) return;
+    try {
+      await deleteStoredFilesBulk(targets.map((f) => f.id));
+    } catch {
+      // Atomic operation failed: nothing was deleted, selection and the
+      // confirmation dialog stay as they were.
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
+    setBulkDeleteOpen(false);
+    const fresh = await listStoredFiles();
+    setFiles(() => fresh);
+    setSelectedIds(new Set());
+    void logActivity('delete', `${targets.length} ${t(lang, 'files')}`, t(lang, 'fileDeleted'));
+    showToast(t(lang, 'fileDeleted'));
+  }
 
   async function handleImport(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
@@ -167,8 +283,50 @@ export function FileBrowser({
     setDeleteTarget(null);
   }
 
+  function openRename(f: StoredFile) {
+    if (isProtectedFile(f)) {
+      showToast(t(lang, 'deleteProtected'));
+      return;
+    }
+    setRenameTarget(f);
+    setRenameValue(f.name);
+    setRenameError(null);
+  }
+
+  function openMove(f: StoredFile) {
+    if (isProtectedFile(f)) {
+      showToast(t(lang, 'deleteProtected'));
+      return;
+    }
+    setMoveTarget(f);
+  }
+
   async function handleRename() {
     if (!renameTarget || !renameValue.trim()) return;
+    if (isProtectedFile(renameTarget)) {
+      setRenameError(t(lang, 'deleteProtected'));
+      return;
+    }
+    if (fileNameError(renameValue)) {
+      setRenameError(t(lang, 'invalidFileName'));
+      return;
+    }
+    if (extOf(renameValue.trim()) !== extOf(renameTarget.name)) {
+      setRenameError(t(lang, 'renameExtensionMismatch'));
+      return;
+    }
+    const wanted = renameValue.trim().toLowerCase();
+    const duplicate = files.some(
+      (f) =>
+        f.id !== renameTarget.id &&
+        !f.centerOnly &&
+        (f.folderId ?? null) === (renameTarget.folderId ?? null) &&
+        f.name.trim().toLowerCase() === wanted,
+    );
+    if (duplicate) {
+      setRenameError(t(lang, 'fileNameDuplicate'));
+      return;
+    }
     try {
       await updateStoredFile(renameTarget.id, { name: renameValue.trim() });
     } catch {
@@ -222,14 +380,85 @@ export function FileBrowser({
     setNotesTarget(null);
   }
 
+  function folderDirectFiles(f: { id: string }): StoredFile[] {
+    return files.filter(
+      (x) =>
+        (x.folderId ?? null) === f.id &&
+        (module === 'presentation'
+          ? isPresentationFile(x)
+          : x.moduleId === module && !x.centerOnly),
+    );
+  }
+
+  function folderAffectedCount(f: { id: string }): number {
+    return (
+      folderDirectFiles(f).length +
+      folders.filter((x) => x.parentId === f.id).length
+    );
+  }
+
   function deleteFolder(f: { id: string; parentId: string | null }) {
+    // Protected (linked) files are never moved by folder deletion.
+    if (folderDirectFiles(f).some(isProtectedFile)) {
+      showToast(t(lang, 'deleteProtected'));
+      return;
+    }
     setFolderDeleteTarget(f);
+  }
+
+  function openFolderRename(f: FolderType) {
+    setFolderRenameTarget(f);
+    setFolderRenameValue(f.name);
+    setFolderRenameError(null);
+  }
+
+  async function handleFolderRename() {
+    const target = folderRenameTarget
+      ? (folders.find((x) => x.id === folderRenameTarget.id) ?? null)
+      : null;
+    if (!target) return;
+    const error = moduleFolderNameError(
+      folderRenameValue,
+      data.folders,
+      module,
+      target.parentId ?? null,
+      target.id,
+    );
+    if (error === 'duplicate') {
+      setFolderRenameError(t(lang, 'folderNameDuplicate'));
+      return;
+    }
+    if (error) {
+      setFolderRenameError(t(lang, 'invalidFolderName'));
+      return;
+    }
+    const trimmed = folderRenameValue.trim();
+    if (trimmed === target.name) {
+      setFolderRenameTarget(null);
+      setFolderRenameError(null);
+      return;
+    }
+    const saved = await mutate((d) => ({
+      ...d,
+      folders: d.folders.map((x) => (x.id === target.id ? { ...x, name: trimmed } : x)),
+    }));
+    if (!saved) {
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
+    showToast(t(lang, 'folderRenamed'));
+    setFolderRenameTarget(null);
+    setFolderRenameError(null);
   }
 
   async function confirmDeleteFolder() {
     const f = folderDeleteTarget;
     if (!f) return;
     setFolderDeleteTarget(null);
+    if (folderDirectFiles(f).some(isProtectedFile)) {
+      showToast(t(lang, 'deleteProtected'));
+      return;
+    }
     try {
       // Move direct files to the parent folder FIRST and only proceed when
       // that write is confirmed in IndexedDB: a folder left behind empty is
@@ -257,6 +486,10 @@ export function FileBrowser({
 
   async function handleMove(destination: string | null) {
     if (!moveTarget) return;
+    if (isProtectedFile(moveTarget)) {
+      showToast(t(lang, 'deleteProtected'));
+      return;
+    }
     try {
       await updateStoredFile(moveTarget.id, { folderId: destination });
     } catch {
@@ -271,6 +504,15 @@ export function FileBrowser({
 
   async function createFolder() {
     if (!folderName.trim()) return;
+    const nameError = moduleFolderNameError(folderName, data.folders, module, folderId);
+    if (nameError === 'duplicate') {
+      setNewFolderError(t(lang, 'folderNameDuplicate'));
+      return;
+    }
+    if (nameError) {
+      setNewFolderError(t(lang, 'invalidFolderName'));
+      return;
+    }
     const folder: FolderType = {
       id: uid('fold'),
       name: folderName.trim(),
@@ -282,6 +524,7 @@ export function FileBrowser({
     if (!saved) return;
     showToast(t(lang, 'folderCreated'));
     setFolderName('');
+    setNewFolderError(null);
     setNewFolderOpen(false);
   }
 
@@ -369,6 +612,16 @@ export function FileBrowser({
         >
           <Star size={16} className={favOnly ? 'fill-amber-400' : ''} />
         </button>
+        <button
+          onClick={toggleSelectAll}
+          disabled={selectableVisible.length === 0}
+          className={`p-2.5 rounded-xl glass transition-all disabled:opacity-40 ${allSelectableSelected ? 'text-accent-500 border-accent-500/40' : ''}`}
+          aria-pressed={allSelectableSelected}
+          title={t(lang, 'selectAllVisible')}
+          aria-label={t(lang, 'selectAllVisible')}
+        >
+          {allSelectableSelected ? <CheckSquare size={16} /> : <Square size={16} />}
+        </button>
         {allowArchive && (
           <button
             onClick={() => setShowArchived(!showArchived)}
@@ -396,6 +649,35 @@ export function FileBrowser({
           </button>
         </div>
       </div>
+
+      {/* Multi-select bulk actions */}
+      {selectedVisible.length > 0 && (
+        <div className="glass rounded-xl px-3 py-2.5 flex flex-wrap items-center gap-2 border border-accent-500/30 text-sm">
+          <span className="flex-1 min-w-32">
+            {selectedVisible.length} {t(lang, 'files')}
+          </span>
+          <button
+            onClick={() => setBulkMoveOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent-600 hover:bg-accent-700 text-white text-xs font-medium"
+          >
+            <FolderInput size={13} />
+            {t(lang, 'moveSelected')}
+          </button>
+          <button
+            onClick={() => setBulkDeleteOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white text-xs font-medium bg-red-600 hover:bg-red-700"
+          >
+            <Trash2 size={13} />
+            {t(lang, 'delete')}
+          </button>
+          <button
+            onClick={() => setSelectedIds(new Set())}
+            className="px-3 py-1.5 rounded-lg glass text-xs font-medium"
+          >
+            {t(lang, 'clearSelection')}
+          </button>
+        </div>
+      )}
 
       {/* Breadcrumb */}
       <div className="flex items-center gap-1.5 text-sm text-surface-500 dark:text-surface-400">
@@ -439,6 +721,17 @@ export function FileBrowser({
               <span className="text-sm font-medium truncate flex-1">{f.name}</span>
               <button
                 type="button"
+                aria-label={t(lang, 'renameFolder')}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openFolderRename(f);
+                }}
+                className="opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity text-surface-400 hover:text-accent-500 p-1.5 -m-1 shrink-0"
+              >
+                <Pencil size={14} />
+              </button>
+              <button
+                type="button"
                 aria-label={t(lang, 'delete')}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -467,13 +760,11 @@ export function FileBrowser({
               lang={lang}
               onFav={() => void toggleFav(f)}
               onPreview={() => setPreviewTarget(f)}
-              onRename={() => {
-                setRenameTarget(f);
-                setRenameValue(f.name);
-              }}
-              onMove={() => {
-                setMoveTarget(f);
-              }}
+              selected={selectedIds.has(f.id)}
+              protectedFile={isProtectedFile(f)}
+              onToggleSelect={() => toggleSelect(f.id)}
+              onRename={() => openRename(f)}
+              onMove={() => openMove(f)}
               onInfo={() => {
                 setInfoTarget(f);
               }}
@@ -495,6 +786,14 @@ export function FileBrowser({
           <ul className="divide-y divide-surface-100 dark:divide-surface-800/60">
             {visible.map((f) => (
               <li key={f.id} className="flex items-center gap-3 px-4 py-3 hover:bg-surface-100/50 dark:hover:bg-surface-800/40 transition-colors">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(f.id)}
+                  disabled={isProtectedFile(f)}
+                  onChange={() => toggleSelect(f.id)}
+                  aria-label={`${t(lang, 'selectFile')}: ${f.name}`}
+                  className="h-4 w-4 accent-accent-500 cursor-pointer disabled:cursor-not-allowed shrink-0"
+                />
                 <FileTypeIcon name={f.name} size={20} />
                 <button onClick={() => setPreviewTarget(f)} className="text-sm flex-1 min-w-0 truncate text-start hover:text-accent-500 transition-colors">
                   {f.name}
@@ -513,11 +812,8 @@ export function FileBrowser({
                   </button>
                 )}
                 <FileActions
-                  onRename={() => {
-                    setRenameTarget(f);
-                    setRenameValue(f.name);
-                  }}
-                  onMove={() => setMoveTarget(f)}
+                  onRename={() => openRename(f)}
+                  onMove={() => openMove(f)}
                   onInfo={() => setInfoTarget(f)}
                   onDelete={() => setDeleteTarget(f)}
                   onDuplicate={() => void duplicateFile(f)}
@@ -536,15 +832,21 @@ export function FileBrowser({
       )}
 
       {/* New folder modal */}
-      <Modal open={newFolderOpen} onClose={() => setNewFolderOpen(false)} title={t(lang, 'createFolder')} width="max-w-sm">
+      <Modal open={newFolderOpen} onClose={() => { setNewFolderOpen(false); setNewFolderError(null); }} title={t(lang, 'createFolder')} width="max-w-sm">
         <input
           autoFocus
           value={folderName}
-          onChange={(e) => setFolderName(e.target.value)}
+          onChange={(e) => { setFolderName(e.target.value); setNewFolderError(null); }}
           placeholder={t(lang, 'folderName')}
+          aria-invalid={!!newFolderError}
           className="w-full glass rounded-xl px-4 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
           onKeyDown={(e) => e.key === 'Enter' && void createFolder()}
         />
+        {newFolderError && (
+          <p role="alert" className="mt-2 text-xs text-red-500">
+            {newFolderError}
+          </p>
+        )}
         <div className="flex justify-end gap-2 mt-4">
           <button onClick={() => setNewFolderOpen(false)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
             {t(lang, 'cancel')}
@@ -556,14 +858,20 @@ export function FileBrowser({
       </Modal>
 
       {/* Rename modal */}
-      <Modal open={!!renameTarget} onClose={() => setRenameTarget(null)} title={t(lang, 'rename')} width="max-w-sm">
+      <Modal open={!!renameTarget} onClose={() => { setRenameTarget(null); setRenameError(null); }} title={t(lang, 'rename')} width="max-w-sm">
         <input
           autoFocus
           value={renameValue}
-          onChange={(e) => setRenameValue(e.target.value)}
+          onChange={(e) => { setRenameValue(e.target.value); setRenameError(null); }}
+          aria-invalid={!!renameError}
           className="w-full glass rounded-xl px-4 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
           onKeyDown={(e) => e.key === 'Enter' && void handleRename()}
         />
+        {renameError && (
+          <p role="alert" className="mt-2 text-xs text-red-500">
+            {renameError}
+          </p>
+        )}
         <div className="flex justify-end gap-2 mt-4">
           <button onClick={() => setRenameTarget(null)} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
             {t(lang, 'cancel')}
@@ -596,6 +904,56 @@ export function FileBrowser({
                 {f.name}
               </button>
             ))}
+          {folders.length === 0 && <p className="text-sm text-surface-400 py-4 text-center">{t(lang, 'emptyMsg')}</p>}
+        </div>
+      </Modal>
+
+      {/* Folder rename modal */}
+      <Modal open={!!folderRenameTarget} onClose={() => { setFolderRenameTarget(null); setFolderRenameError(null); }} title={t(lang, 'renameFolder')} width="max-w-sm">
+        <input
+          autoFocus
+          value={folderRenameValue}
+          onChange={(e) => { setFolderRenameValue(e.target.value); setFolderRenameError(null); }}
+          aria-label={t(lang, 'folderName')}
+          aria-invalid={!!folderRenameError}
+          className="w-full glass rounded-xl px-4 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40"
+          onKeyDown={(e) => e.key === 'Enter' && void handleFolderRename()}
+        />
+        {folderRenameError && (
+          <p role="alert" className="mt-2 text-xs text-red-500">
+            {folderRenameError}
+          </p>
+        )}
+        <div className="flex justify-end gap-2 mt-4">
+          <button onClick={() => { setFolderRenameTarget(null); setFolderRenameError(null); }} className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-700">
+            {t(lang, 'cancel')}
+          </button>
+          <button onClick={() => void handleFolderRename()} className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white">
+            {t(lang, 'save')}
+          </button>
+        </div>
+      </Modal>
+
+      {/* Bulk move modal */}
+      <Modal open={bulkMoveOpen} onClose={() => setBulkMoveOpen(false)} title={t(lang, 'moveToFolder')} width="max-w-sm">
+        <div className="space-y-1 max-h-72 overflow-y-auto scrollbar-thin">
+          <button
+            onClick={() => void handleBulkMove(null)}
+            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors"
+          >
+            <FolderOpen size={16} className="text-accent-500" />
+            {t(lang, 'root')}
+          </button>
+          {folders.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => void handleBulkMove(f.id)}
+              className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm hover:bg-surface-100 dark:hover:bg-surface-800 transition-colors"
+            >
+              <Folder size={16} className="text-amber-400" />
+              {f.name}
+            </button>
+          ))}
           {folders.length === 0 && <p className="text-sm text-surface-400 py-4 text-center">{t(lang, 'emptyMsg')}</p>}
         </div>
       </Modal>
@@ -651,9 +1009,20 @@ export function FileBrowser({
       <ConfirmDialog
         open={!!folderDeleteTarget}
         title={t(lang, 'confirmDelete')}
-        message={t(lang, 'deleteFolderConfirm')}
+        message={`${t(lang, 'deleteFolderConfirm')} ${t(lang, 'deleteFolderMovedItems').replace(
+          '{count}',
+          String(folderDeleteTarget ? folderAffectedCount(folderDeleteTarget) : 0),
+        )}`}
         onConfirm={() => void confirmDeleteFolder()}
         onCancel={() => setFolderDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        title={t(lang, 'confirmDelete')}
+        message={`${t(lang, 'confirmDeleteMsg')} (${selectedVisible.length})`}
+        onConfirm={() => void handleBulkDelete()}
+        onCancel={() => setBulkDeleteOpen(false)}
       />
 
     </div>
@@ -776,6 +1145,9 @@ function FileCard({
   onNotes,
   onArchive,
   onOpenExternal,
+  selected,
+  protectedFile,
+  onToggleSelect,
 }: {
   file: StoredFile;
   lang: 'ar' | 'fr';
@@ -789,6 +1161,9 @@ function FileCard({
   onNotes: () => void;
   onArchive?: () => void;
   onOpenExternal?: () => void;
+  selected?: boolean;
+  protectedFile?: boolean;
+  onToggleSelect?: () => void;
 }) {
   return (
     <div className="glass rounded-2xl p-4 flex flex-col items-center text-center gap-2 hover:-translate-y-0.5 hover:shadow-lg transition-all duration-200 group relative">
@@ -830,6 +1205,24 @@ function FileCard({
           {...(onOpenExternal ? { onOpenExternal } : {})}
         />
       </div>
+      {onToggleSelect && (
+        <input
+          type="checkbox"
+          checked={!!selected}
+          disabled={protectedFile}
+          onChange={onToggleSelect}
+          aria-label={`${t(lang, 'selectFile')}: ${file.name}`}
+          className="absolute bottom-2.5 start-2.5 h-4 w-4 accent-accent-500 cursor-pointer disabled:cursor-not-allowed"
+        />
+      )}
+      {protectedFile && (
+        <span
+          className="absolute bottom-2.5 end-2.5 inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400"
+        >
+          <Lock size={10} />
+          {t(lang, 'locked')}
+        </span>
+      )}
     </div>
   );
 }
