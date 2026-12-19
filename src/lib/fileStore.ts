@@ -172,6 +172,38 @@ export async function putFilesAndDataBulk(
   await tx.done;
 }
 
+/**
+ * Deletes file blobs and writes data records in ONE transaction across
+ * both stores. Either everything commits or IndexedDB aborts the
+ * transaction and nothing changes (no partial deletions).
+ */
+export async function deleteFilesAndDataBulk(
+  fileIds: string[],
+  data: Array<{ id: string; value: unknown }>,
+): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction(['files', 'data'], 'readwrite');
+  const filesStore = tx.objectStore('files');
+  const dataStore = tx.objectStore('data');
+  try {
+    for (const id of fileIds) {
+      void filesStore.delete(id).catch(() => undefined);
+    }
+    for (const entry of data) {
+      void dataStore.put(entry).catch(() => undefined);
+    }
+  } catch (err) {
+    try {
+      tx.abort();
+    } catch {
+      /* transaction already finished */
+    }
+    await tx.done.catch(() => undefined);
+    throw err;
+  }
+  await tx.done;
+}
+
 export async function estimateStorageUsage(): Promise<{ usage: number; quota: number }> {
   try {
     if (navigator.storage && navigator.storage.estimate) {

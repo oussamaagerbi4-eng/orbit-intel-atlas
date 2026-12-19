@@ -176,6 +176,18 @@ describe("Android external open", () => {
     expect(mocks.downloadBlob).not.toHaveBeenCalled();
   });
 
+  it("refuses macro-enabled Office formats (pptm/docm/xlsm) before reading or opening them", async () => {
+    mocks.isNativePlatform.mockReturnValue(true);
+    for (const name of ["deck.pptm", "doc.docm", "sheet.xlsm"]) {
+      await expect(
+        openFileExternally(makeFile({ name, type: "application/octet-stream" })),
+      ).resolves.toEqual({ status: "unsupported" });
+    }
+    expect(mocks.retrieveFileBlob).not.toHaveBeenCalled();
+    expect(mocks.openFileOnAndroid).not.toHaveBeenCalled();
+    expect(mocks.downloadBlob).not.toHaveBeenCalled();
+  });
+
   it("reports missing blob and never opens or exposes markerOwned files", async () => {
     mocks.isNativePlatform.mockReturnValue(true);
     mocks.retrieveFileBlob.mockResolvedValueOnce(null);

@@ -1,5 +1,6 @@
 import {
   deleteFileBlob,
+  deleteFilesAndDataBulk,
   estimateStorageUsage,
   getFileBlob,
   getData,
@@ -134,10 +135,11 @@ export function importFile(
   moduleId: FileModule,
   folderId: string | null,
   centerFolderId?: string | null,
-  centerOnly?: boolean
+  centerOnly?: boolean,
+  options?: { allowDuplicate?: boolean },
 ): Promise<ImportResult> {
   const run = importQueue.then(() =>
-    importFileInternal(file, moduleId, folderId, centerFolderId, centerOnly)
+    importFileInternal(file, moduleId, folderId, centerFolderId, centerOnly, options),
   );
   importQueue = run.then(
     () => undefined,
@@ -151,7 +153,8 @@ async function importFileInternal(
   moduleId: FileModule,
   folderId: string | null,
   centerFolderId?: string | null,
-  centerOnly?: boolean
+  centerOnly?: boolean,
+  options?: { allowDuplicate?: boolean },
 ): Promise<ImportResult> {
   try {
     // Free-space preflight BEFORE hashing (which loads the whole file into
@@ -172,7 +175,7 @@ async function importFileInternal(
     const existing = await listStoredFiles();
     const hash = await hashBlob(file);
     const dup = existing.find((f) => f.hash === hash && f.size === file.size);
-    if (dup) {
+    if (dup && !options?.allowDuplicate) {
       return { ok: true, file: dup, duplicate: true };
     }
     const id = `f_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -233,6 +236,49 @@ export async function updateStoredFile(id: string, patch: Partial<StoredFile>): 
   const files = await listStoredFiles();
   const next = files.map((f) => (f.id === id ? { ...f, ...patch, updatedAt: Date.now() } : f));
   await saveStoredFiles(next);
+}
+
+/**
+ * Atomically deletes several files: every requested id must exist, then
+ * their metadata records and blobs are removed in ONE IndexedDB
+ * transaction. If anything fails, nothing is deleted.
+ */
+export async function deleteStoredFilesBulk(ids: string[]): Promise<void> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return;
+  const files = await listStoredFiles();
+  const existing = new Set(files.map((f) => f.id));
+  const missing = unique.filter((id) => !existing.has(id));
+  if (missing.length > 0) {
+    throw new Error(`Cannot bulk-delete missing file records: ${missing.join(', ')}`);
+  }
+  const remove = new Set(unique);
+  const remaining = files.filter((f) => !remove.has(f.id));
+  await deleteFilesAndDataBulk(unique, [{ id: KEY, value: remaining }]);
+}
+
+/**
+ * Atomically moves several files to a folder: every requested id must
+ * exist, then all folder changes land in a single stored-files write.
+ * If the write fails, every file keeps its original folder.
+ */
+export async function moveStoredFilesBulk(
+  ids: string[],
+  destinationFolderId: string | null,
+): Promise<StoredFile[]> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return listStoredFiles();
+  const files = await listStoredFiles();
+  const existing = new Set(files.map((f) => f.id));
+  const missing = unique.filter((id) => !existing.has(id));
+  if (missing.length > 0) {
+    throw new Error(`Cannot bulk-move missing file records: ${missing.join(', ')}`);
+  }
+  const move = new Set(unique);
+  const now = Date.now();
+  const next = files.map((f) => (move.has(f.id) ? { ...f, folderId: destinationFolderId, updatedAt: now } : f));
+  await saveStoredFiles(next);
+  return next;
 }
 
 export interface FileIntegrityReport {

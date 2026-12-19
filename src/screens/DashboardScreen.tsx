@@ -19,6 +19,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import { t, type TranslationKey } from '@/lib/i18n';
 import { formatBytes } from '@/lib/fileService';
+import { isPresentationFile } from '@/lib/fileCenter';
 import { estimateStorageUsage } from '@/lib/fileStore';
 import { Link } from '@tanstack/react-router';
 import { PAGE_PATHS, type PageId } from '@/lib/pages';
@@ -55,7 +56,7 @@ export function DashboardPage() {
   }, [files.length]);
 
   const stats = useMemo(() => {
-    const presentations = files.filter((f) => /\.pptx?$/i.test(f.name)).length;
+    const presentations = files.filter(isPresentationFile).length;
     const reports = files.filter((f) => /\.(docx?|pdf)$/i.test(f.name)).length;
     const activeProjects = data.projects.filter((p) => p.status === 'active').length;
     const favs = files.filter((f) => f.favorite);

@@ -20,6 +20,11 @@ export interface ExternalOpenResult {
 // a temp copy of one would run it instead of viewing it. Documents, images,
 // archives and PDFs are unaffected.
 const BLOCKED_EXTERNAL_EXTENSIONS = new Set([
+  // Macro-enabled Office formats are refused at every layer (Android and
+  // Electron already block these); only the macro-free variants may open.
+  "docm",
+  "xlsm",
+  "pptm",
   "apk",
   "app",
   "bat",

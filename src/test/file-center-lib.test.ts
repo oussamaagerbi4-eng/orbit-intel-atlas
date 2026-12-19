@@ -4,6 +4,8 @@ import { DEFAULT_GEO_SETTINGS, type AppData, type Folder } from "@/lib/dataStore
 import {
   applyCenterFolderMove,
   applyCenterFolderRemoval,
+  isPresentationFile,
+  moduleFolderNameError,
   applyFileFavorite,
   applyFileRename,
   categoryOfFile,
@@ -383,5 +385,32 @@ describe("center folder rename validation and metadata-only deletion", () => {
     expect(moved.hash).toBe(files[0]!.hash);
     expect(moved.size).toBe(files[0]!.size);
     expect(moved.name).toBe("one.docx");
+  });
+});
+
+describe("unified presentation discovery and module folder names", () => {
+  it("isPresentationFile: ppt/pptx from any module, never centerOnly or pptm", () => {
+    expect(isPresentationFile(makeFile("a", "deck.pptx", { moduleId: "presentation" }))).toBe(true);
+    expect(isPresentationFile(makeFile("b", "deck.ppt", { moduleId: "workspace" }))).toBe(true);
+    expect(isPresentationFile(makeFile("c", "deck.PPTX", { moduleId: "report" }))).toBe(true);
+    expect(isPresentationFile(makeFile("d", "deck.pptx", { centerOnly: true }))).toBe(false);
+    expect(isPresentationFile(makeFile("e", "deck.pptm"))).toBe(false);
+    expect(isPresentationFile(makeFile("f", "doc.docx"))).toBe(false);
+  });
+
+  it("moduleFolderNameError rejects empty/invalid/duplicate siblings only within scope+parent", () => {
+    const folders = [
+      folder("pf1", "Alpha", "presentation"),
+      folder("pf2", "Beta", "presentation"),
+      folder("wf1", "Alpha", "workspace"),
+      folder("pf3", "Child", "presentation", "pf1"),
+    ];
+    expect(moduleFolderNameError(" ", folders, "presentation", null)).toBe("empty");
+    expect(moduleFolderNameError("a/b", folders, "presentation", null)).toBe("invalid");
+    expect(moduleFolderNameError("beta", folders, "presentation", null)).toBe("duplicate");
+    expect(moduleFolderNameError("Alpha", folders, "presentation", null, "pf1")).toBeNull();
+    expect(moduleFolderNameError("Alpha", folders, "workspace", null)).toBe("duplicate");
+    expect(moduleFolderNameError("Alpha", folders, "presentation", "pf1")).toBeNull();
+    expect(moduleFolderNameError("Gamma", folders, "presentation", null)).toBeNull();
   });
 });
