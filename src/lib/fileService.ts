@@ -134,10 +134,11 @@ export function importFile(
   moduleId: FileModule,
   folderId: string | null,
   centerFolderId?: string | null,
-  centerOnly?: boolean
+  centerOnly?: boolean,
+  options?: { allowDuplicate?: boolean },
 ): Promise<ImportResult> {
   const run = importQueue.then(() =>
-    importFileInternal(file, moduleId, folderId, centerFolderId, centerOnly)
+    importFileInternal(file, moduleId, folderId, centerFolderId, centerOnly, options),
   );
   importQueue = run.then(
     () => undefined,
@@ -151,7 +152,8 @@ async function importFileInternal(
   moduleId: FileModule,
   folderId: string | null,
   centerFolderId?: string | null,
-  centerOnly?: boolean
+  centerOnly?: boolean,
+  options?: { allowDuplicate?: boolean },
 ): Promise<ImportResult> {
   try {
     // Free-space preflight BEFORE hashing (which loads the whole file into
@@ -172,7 +174,7 @@ async function importFileInternal(
     const existing = await listStoredFiles();
     const hash = await hashBlob(file);
     const dup = existing.find((f) => f.hash === hash && f.size === file.size);
-    if (dup) {
+    if (dup && !options?.allowDuplicate) {
       return { ok: true, file: dup, duplicate: true };
     }
     const id = `f_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;

@@ -1,7 +1,12 @@
 import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { importFile } from "@/lib/fileService";
+import {
+  deleteStoredFile,
+  importFile,
+  retrieveFileBlob,
+  updateStoredFile,
+} from "@/lib/fileService";
 
 // jsdom's Blob lacks arrayBuffer() and its window.crypto lacks subtle;
 // Node's native Blob/File/crypto work with the real import path. Test-file only.
@@ -173,5 +178,61 @@ describe("importFile protection (R6 Phase 1)", () => {
     expect(again.file?.id).toBe(first.file?.id);
     expect(fake.bulkCalls).toBe(callsAfterFirst); // nothing rewritten
     expect(storedList()).toHaveLength(1);
+  });
+
+  it("allowDuplicate creates an independent copy with its own blob (explicit user duplicate)", async () => {
+    const first = await importFile(makeFile("deck.pptx", "same-bytes"), "presentation", null);
+    expect(first.ok && !first.duplicate).toBe(true);
+
+    const copy = await importFile(
+      makeFile("deck (copy).pptx", "same-bytes"),
+      "presentation",
+      null,
+      undefined,
+      undefined,
+      {
+        allowDuplicate: true,
+      },
+    );
+    expect(copy.ok).toBe(true);
+    expect(copy.duplicate).toBeUndefined();
+    expect(copy.file?.id).not.toBe(first.file?.id);
+    expect(copy.file?.hash).toBe(first.file?.hash);
+    expect(storedList()).toHaveLength(2);
+    expect(fake.files.size).toBe(2);
+    const copiedBlob = fake.files.get(copy.file!.id)?.blob;
+    expect(copiedBlob).toBeTruthy();
+    expect(await copiedBlob!.text()).toBe("same-bytes");
+  });
+
+  it("duplicate copy is independent: editing/deleting it leaves the original intact with no orphan blobs", async () => {
+    const first = await importFile(makeFile("deck.pptx", "pptx-bytes"), "presentation", null);
+    const copy = await importFile(
+      makeFile("deck (copy).pptx", "pptx-bytes"),
+      "presentation",
+      null,
+      undefined,
+      undefined,
+      { allowDuplicate: true },
+    );
+    expect(first.ok && copy.ok).toBe(true);
+    expect(copy.file!.id).not.toBe(first.file!.id);
+
+    await updateStoredFile(copy.file!.id, { name: "deck-edited.pptx", notes: "copy only" });
+    const afterEdit = storedList() as unknown as Array<{ id: string; name: string; notes: string }>;
+    const original = afterEdit.find((f) => f.id === first.file!.id)!;
+    expect(original.name).toBe("deck.pptx");
+    expect(original.notes).toBe("");
+    expect(await (await retrieveFileBlob(copy.file!.id))!.text()).toBe("pptx-bytes");
+
+    await deleteStoredFile(copy.file!.id);
+    expect(storedList().map((f) => f.id)).toEqual([first.file!.id]);
+    expect(await (await retrieveFileBlob(first.file!.id))!.text()).toBe("pptx-bytes");
+    // No orphan blobs: stored blobs exactly match the surviving records.
+    expect([...fake.files.keys()].sort()).toEqual(
+      storedList()
+        .map((f) => f.id)
+        .sort(),
+    );
   });
 });

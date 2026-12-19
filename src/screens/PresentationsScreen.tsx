@@ -9,6 +9,7 @@ export function PresentationsPage() {
       accept=".ppt,.pptx"
       emptyKey="emptyPresentations"
       icon={<Presentation size={28} />}
+      showExternalOpen
       renderPreview={(file, onClose) => <PresentationPreviewModal file={file} onClose={onClose} />}
     />
   );

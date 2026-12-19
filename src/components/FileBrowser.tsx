@@ -20,9 +20,11 @@ import {
   StickyNote,
   Archive,
   ArchiveRestore,
+  ExternalLink,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import { t } from '@/lib/i18n';
+import { t, type TranslationKey } from '@/lib/i18n';
+import { openFileExternally, type ExternalOpenStatus } from '@/lib/externalOpen';
 import {
   importFile,
   deleteStoredFile,
@@ -50,6 +52,17 @@ import { PreviewModal } from '@/components/PreviewModal';
 
 type SortKey = 'name' | 'date' | 'size';
 
+const EXTERNAL_OPEN_TOAST_KEYS: Record<ExternalOpenStatus, TranslationKey> = {
+  opened: 'externalOpenLaunched',
+  shared: 'externalOpenShared',
+  downloaded: 'externalOpenDownloaded',
+  cancelled: 'externalOpenCancelled',
+  'no-app': 'externalOpenNoApp',
+  missing: 'externalOpenMissing',
+  unsupported: 'externalOpenUnsupported',
+  failed: 'externalOpenFailed',
+};
+
 export function FileBrowser({
   module,
   accept,
@@ -57,6 +70,7 @@ export function FileBrowser({
   icon,
   renderPreview,
   allowArchive = false,
+  showExternalOpen = false,
 }: {
   module: FileModule;
   accept: string;
@@ -64,6 +78,8 @@ export function FileBrowser({
   icon: React.ReactNode;
   renderPreview?: (file: StoredFile | null, onClose: () => void) => React.ReactNode;
   allowArchive?: boolean;
+  /** Shows a native PowerPoint/external-open action (Presentations only). */
+  showExternalOpen?: boolean;
 }) {
   const { data, files, setFiles, mutate, logActivity, showToast } = useApp();
   const lang = data.language;
@@ -153,7 +169,12 @@ export function FileBrowser({
 
   async function handleRename() {
     if (!renameTarget || !renameValue.trim()) return;
-    await updateStoredFile(renameTarget.id, { name: renameValue.trim() });
+    try {
+      await updateStoredFile(renameTarget.id, { name: renameValue.trim() });
+    } catch {
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
     setFiles((prev) =>
       prev.map((f) => (f.id === renameTarget.id ? { ...f, name: renameValue.trim(), updatedAt: Date.now() } : f))
     );
@@ -163,8 +184,22 @@ export function FileBrowser({
   }
 
   async function toggleFav(f: StoredFile) {
-    await updateStoredFile(f.id, { favorite: !f.favorite });
+    try {
+      await updateStoredFile(f.id, { favorite: !f.favorite });
+    } catch {
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
     setFiles((prev) => prev.map((x) => (x.id === f.id ? { ...x, favorite: !f.favorite } : x)));
+  }
+
+  async function handleOpenExternal(f: StoredFile) {
+    try {
+      const result = await openFileExternally(f);
+      showToast(t(lang, EXTERNAL_OPEN_TOAST_KEYS[result.status]));
+    } catch {
+      showToast(t(lang, 'externalOpenFailed'));
+    }
   }
 
   async function toggleArchive(f: StoredFile) {
@@ -176,7 +211,12 @@ export function FileBrowser({
 
   async function saveNotes() {
     if (!notesTarget) return;
-    await updateStoredFile(notesTarget.id, { notes: notesValue });
+    try {
+      await updateStoredFile(notesTarget.id, { notes: notesValue });
+    } catch {
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
     setFiles((prev) => prev.map((x) => (x.id === notesTarget.id ? { ...x, notes: notesValue, updatedAt: Date.now() } : x)));
     showToast(t(lang, 'notesSaved'));
     setNotesTarget(null);
@@ -217,7 +257,12 @@ export function FileBrowser({
 
   async function handleMove(destination: string | null) {
     if (!moveTarget) return;
-    await updateStoredFile(moveTarget.id, { folderId: destination });
+    try {
+      await updateStoredFile(moveTarget.id, { folderId: destination });
+    } catch {
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
     setFiles((prev) => prev.map((f) => (f.id === moveTarget.id ? { ...f, folderId: destination, updatedAt: Date.now() } : f)));
     void logActivity('move', moveTarget.name, t(lang, 'fileMoved'));
     showToast(t(lang, 'fileMoved'));
@@ -242,13 +287,21 @@ export function FileBrowser({
 
   async function duplicateFile(f: StoredFile) {
     const blobRes = await retrieveFileBlob(f.id);
-    if (!blobRes) return;
+    if (!blobRes) {
+      showToast(t(lang, 'saveFailed'));
+      return;
+    }
     const copyName = f.name.replace(/(\.[^.]+)$/, ' (copy)$1');
     const newFile = new File([blobRes], copyName, { type: f.type });
-    const res = await importFile(newFile, module, f.folderId);
+    // Explicit user duplicate: bypass content dedupe so a real independent
+    // copy is created (normal imports still dedupe).
+    const res = await importFile(newFile, module, f.folderId, undefined, undefined, {
+      allowDuplicate: true,
+    });
     const fresh = await listStoredFiles();
     setFiles(() => fresh);
     if (res.ok) showToast(t(lang, 'importSuccess'));
+    else showToast(t(lang, 'importFail'));
   }
 
   const crumbs = folders
@@ -433,6 +486,7 @@ export function FileBrowser({
                 setNotesValue(f.notes || '');
               }}
               {...(allowArchive ? { onArchive: () => void toggleArchive(f) } : {})}
+              {...(showExternalOpen ? { onOpenExternal: () => void handleOpenExternal(f) } : {})}
             />
           ))}
         </div>
@@ -449,6 +503,15 @@ export function FileBrowser({
                 <button onClick={() => void toggleFav(f)} aria-label={t(lang, 'pinFavorite')} className="p-1">
                   <Star size={15} className={f.favorite ? 'fill-amber-400 text-amber-400' : 'text-surface-300 dark:text-surface-600'} />
                 </button>
+                {showExternalOpen && (
+                  <button
+                    onClick={() => void handleOpenExternal(f)}
+                    className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-accent-500/15 hover:bg-accent-500/25 text-accent-600 dark:text-accent-400 text-[11px] font-medium border border-accent-500/30 transition-colors"
+                  >
+                    <ExternalLink size={12} />
+                    {t(lang, 'openInPowerPoint')}
+                  </button>
+                )}
                 <FileActions
                   onRename={() => {
                     setRenameTarget(f);
@@ -464,6 +527,7 @@ export function FileBrowser({
                     setNotesValue(f.notes || '');
                   }}
                   {...(allowArchive ? { onArchive: () => void toggleArchive(f) } : {})}
+                  {...(showExternalOpen ? { onOpenExternal: () => void handleOpenExternal(f) } : {})}
                 />
               </li>
             ))}
@@ -614,6 +678,7 @@ function FileActions({
   onPreview,
   onNotes,
   onArchive,
+  onOpenExternal,
 }: {
   onRename: () => void;
   onMove: () => void;
@@ -623,6 +688,7 @@ function FileActions({
   onPreview: () => void;
   onNotes: () => void;
   onArchive?: () => void;
+  onOpenExternal?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -642,6 +708,13 @@ function FileActions({
         className="glass w-44 rounded-xl p-1.5 shadow-lg"
       >
         <MenuItem icon={Eye} labelKey="preview" onClick={() => { onPreview(); setOpen(false); }} />
+        {onOpenExternal && (
+          <MenuItem
+            icon={ExternalLink}
+            labelKey="openInPowerPoint"
+            onClick={() => { onOpenExternal(); setOpen(false); }}
+          />
+        )}
         <MenuItem icon={StickyNote} labelKey="notes" onClick={() => { onNotes(); setOpen(false); }} />
         {onArchive && (
           <MenuItem
@@ -670,7 +743,7 @@ function MenuItem({
   danger,
 }: {
   icon: React.ElementType;
-  labelKey: 'preview' | 'rename' | 'move' | 'duplicate' | 'info' | 'delete' | 'notes' | 'archive';
+  labelKey: 'preview' | 'rename' | 'move' | 'duplicate' | 'info' | 'delete' | 'notes' | 'archive' | 'openInPowerPoint';
   onClick: () => void;
   danger?: boolean;
 }) {
@@ -702,6 +775,7 @@ function FileCard({
   onDuplicate,
   onNotes,
   onArchive,
+  onOpenExternal,
 }: {
   file: StoredFile;
   lang: 'ar' | 'fr';
@@ -714,6 +788,7 @@ function FileCard({
   onDuplicate: () => void;
   onNotes: () => void;
   onArchive?: () => void;
+  onOpenExternal?: () => void;
 }) {
   return (
     <div className="glass rounded-2xl p-4 flex flex-col items-center text-center gap-2 hover:-translate-y-0.5 hover:shadow-lg transition-all duration-200 group relative">
@@ -733,6 +808,15 @@ function FileCard({
         </span>
         <span className="text-[10px] text-surface-400">{formatBytes(file.size)}</span>
       </button>
+      {onOpenExternal && (
+        <button
+          onClick={onOpenExternal}
+          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-accent-500/15 hover:bg-accent-500/25 text-accent-600 dark:text-accent-400 text-[11px] font-medium border border-accent-500/30 transition-colors"
+        >
+          <ExternalLink size={12} />
+          {t(lang, 'openInPowerPoint')}
+        </button>
+      )}
       <div className="absolute top-2.5 start-2.5">
         <FileActions
           onRename={onRename}
@@ -743,6 +827,7 @@ function FileCard({
           onPreview={onPreview}
           onNotes={onNotes}
           {...(onArchive ? { onArchive } : {})}
+          {...(onOpenExternal ? { onOpenExternal } : {})}
         />
       </div>
     </div>
