@@ -1,6 +1,6 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { PMTiles, TileType } from "pmtiles";
-import { createBlobPMTiles } from "./pmtilesSpike";
+import { createBlobPMTiles } from "./pmtilesSource";
 import { uid } from "./dataStore";
 
 /**

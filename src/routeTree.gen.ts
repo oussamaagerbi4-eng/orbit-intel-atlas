@@ -13,7 +13,6 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as GeoRouteImport } from './routes/geo'
 import { Route as Geo3dRouteImport } from './routes/geo3d'
 import { Route as HistoryRouteImport } from './routes/history'
-import { Route as PmtilesSpikeRouteImport } from './routes/pmtiles-spike'
 import { Route as PresentationsRouteImport } from './routes/presentations'
 import { Route as ProjectsRouteImport } from './routes/projects'
 import { Route as ReportsRouteImport } from './routes/reports'
@@ -39,11 +38,6 @@ const Geo3dRoute = Geo3dRouteImport.update({
 const HistoryRoute = HistoryRouteImport.update({
   id: '/history',
   path: '/history',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const PmtilesSpikeRoute = PmtilesSpikeRouteImport.update({
-  id: '/pmtiles-spike',
-  path: '/pmtiles-spike',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PresentationsRoute = PresentationsRouteImport.update({
@@ -82,7 +76,6 @@ export interface FileRoutesByFullPath {
   '/geo': typeof GeoRoute
   '/geo3d': typeof Geo3dRoute
   '/history': typeof HistoryRoute
-  '/pmtiles-spike': typeof PmtilesSpikeRoute
   '/presentations': typeof PresentationsRoute
   '/projects': typeof ProjectsRoute
   '/reports': typeof ReportsRoute
@@ -95,7 +88,6 @@ export interface FileRoutesByTo {
   '/geo': typeof GeoRoute
   '/geo3d': typeof Geo3dRoute
   '/history': typeof HistoryRoute
-  '/pmtiles-spike': typeof PmtilesSpikeRoute
   '/presentations': typeof PresentationsRoute
   '/projects': typeof ProjectsRoute
   '/reports': typeof ReportsRoute
@@ -109,7 +101,6 @@ export interface FileRoutesById {
   '/geo': typeof GeoRoute
   '/geo3d': typeof Geo3dRoute
   '/history': typeof HistoryRoute
-  '/pmtiles-spike': typeof PmtilesSpikeRoute
   '/presentations': typeof PresentationsRoute
   '/projects': typeof ProjectsRoute
   '/reports': typeof ReportsRoute
@@ -124,7 +115,6 @@ export interface FileRouteTypes {
     | '/geo'
     | '/geo3d'
     | '/history'
-    | '/pmtiles-spike'
     | '/presentations'
     | '/projects'
     | '/reports'
@@ -137,7 +127,6 @@ export interface FileRouteTypes {
     | '/geo'
     | '/geo3d'
     | '/history'
-    | '/pmtiles-spike'
     | '/presentations'
     | '/projects'
     | '/reports'
@@ -150,7 +139,6 @@ export interface FileRouteTypes {
     | '/geo'
     | '/geo3d'
     | '/history'
-    | '/pmtiles-spike'
     | '/presentations'
     | '/projects'
     | '/reports'
@@ -164,7 +152,6 @@ export interface RootRouteChildren {
   GeoRoute: typeof GeoRoute
   Geo3dRoute: typeof Geo3dRoute
   HistoryRoute: typeof HistoryRoute
-  PmtilesSpikeRoute: typeof PmtilesSpikeRoute
   PresentationsRoute: typeof PresentationsRoute
   ProjectsRoute: typeof ProjectsRoute
   ReportsRoute: typeof ReportsRoute
@@ -201,13 +188,6 @@ declare module '@tanstack/react-router' {
       path: '/history'
       fullPath: '/history'
       preLoaderRoute: typeof HistoryRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/pmtiles-spike': {
-      id: '/pmtiles-spike'
-      path: '/pmtiles-spike'
-      fullPath: '/pmtiles-spike'
-      preLoaderRoute: typeof PmtilesSpikeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/presentations': {
@@ -260,7 +240,6 @@ const rootRouteChildren: RootRouteChildren = {
   GeoRoute: GeoRoute,
   Geo3dRoute: Geo3dRoute,
   HistoryRoute: HistoryRoute,
-  PmtilesSpikeRoute: PmtilesSpikeRoute,
   PresentationsRoute: PresentationsRoute,
   ProjectsRoute: ProjectsRoute,
   ReportsRoute: ReportsRoute,
