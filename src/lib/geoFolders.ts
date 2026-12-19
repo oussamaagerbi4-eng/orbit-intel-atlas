@@ -1,4 +1,4 @@
-import type { GeoFolder } from "./dataStore";
+import type { GeoFolder } from "./geoTypes";
 
 /**
  * Nested geo-folder tree helpers. Folders were historically flat; `parentId`

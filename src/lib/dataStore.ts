@@ -10,7 +10,25 @@ import {
   type MapReportSettings,
 } from './mapReport';
 import { sanitizeGeoFolders } from './geoFolders';
-import { MARKER_ICONS, sanitizeMarkerSize } from './geo';
+import {
+  MARKER_ICONS,
+  sanitizeMarkerSize,
+  type AreaUnitPreference,
+  type DistanceUnitPreference,
+  type GeoCategory,
+  type GeoFolder,
+  type MarkerIconId,
+  type RouteLineStyle,
+} from './geoTypes';
+
+export type {
+  AreaUnitPreference,
+  DistanceUnitPreference,
+  GeoCategory,
+  GeoFolder,
+  MarkerIconId,
+  RouteLineStyle,
+} from './geoTypes';
 
 export interface Folder {
   id: string;
@@ -61,17 +79,6 @@ export interface Project {
   updatedAt: number;
 }
 
-export type GeoCategory =
-  | 'hq'
-  | 'observation'
-  | 'checkpoint'
-  | 'target'
-  | 'logistics'
-  | 'hazard'
-  | 'general';
-
-export type MarkerIconId = 'crosshair' | 'shield' | 'eye' | 'flag' | 'radio' | 'alert' | 'pin';
-export type RouteLineStyle = 'solid' | 'dashed' | 'dotted';
 export type MapBaseLayer = 'standard' | 'aerial' | 'terrain';
 
 export interface KmlImportRecord {
@@ -154,15 +161,6 @@ export interface GeoCircle {
   hidden?: boolean;
 }
 
-export interface GeoFolder {
-  id: string;
-  name: string;
-  hidden?: boolean;
-  createdAt: number;
-  /** Optional/additive: parent folder id; absent = root (older records are flat). */
-  parentId?: string | undefined;
-}
-
 export interface CustomMapRecord {
   id: string;
   fileId: string;
@@ -193,10 +191,6 @@ export interface GeoCamera {
   pitch?: number;
   bearing?: number;
 }
-
-/** User measurement-unit preferences. "auto" keeps the magnitude-based defaults. */
-export type DistanceUnitPreference = 'auto' | 'm' | 'km';
-export type AreaUnitPreference = 'auto' | 'm2' | 'ha' | 'km2';
 
 /**
  * Optional timeline filter for dated markers (bookmarks with eventDate).

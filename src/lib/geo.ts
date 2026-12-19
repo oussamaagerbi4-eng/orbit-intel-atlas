@@ -1,5 +1,14 @@
-import type { AreaUnitPreference, DistanceUnitPreference, GeoCategory, MarkerIconId } from './dataStore';
+import type { AreaUnitPreference, DistanceUnitPreference, GeoCategory, MarkerIconId } from './geoTypes';
+import {
+  MARKER_DEFAULT_SIZE,
+  MARKER_ICONS,
+  MARKER_MAX_SIZE,
+  MARKER_MIN_SIZE,
+  sanitizeMarkerSize,
+} from './geoTypes';
 import type { Lang } from './i18n';
+
+export { MARKER_DEFAULT_SIZE, MARKER_ICONS, MARKER_MAX_SIZE, MARKER_MIN_SIZE, sanitizeMarkerSize };
 
 /** Tunisia's extent as [[south, west], [north, east]]; the map opens fitted to it. */
 export const TUNISIA_BOUNDS: [[number, number], [number, number]] = [
@@ -281,16 +290,6 @@ export const GEO_COLORS: string[] = [
   '#94a3b8', // slate
 ];
 
-export const MARKER_ICONS: MarkerIconId[] = [
-  'crosshair',
-  'shield',
-  'eye',
-  'flag',
-  'radio',
-  'alert',
-  'pin',
-];
-
 export const CATEGORY_DEFAULTS: Record<GeoCategory, { icon: MarkerIconId; color: string }> = {
   hq: { icon: 'shield', color: '#3b82f6' },
   observation: { icon: 'eye', color: '#22d3ee' },
@@ -316,16 +315,6 @@ const ICON_GLYPHS: Record<MarkerIconId, string> = {
     '<path d="M12 4L3.5 19h17L12 4z" fill="none" stroke="#fff" stroke-width="2" stroke-linejoin="round"/><line x1="12" y1="10" x2="12" y2="14" stroke="#fff" stroke-width="2"/><circle cx="12" cy="16.8" r="1" fill="#fff"/>',
   pin: '<circle cx="12" cy="12" r="4" fill="#fff"/>',
 };
-
-export const MARKER_DEFAULT_SIZE = 28;
-export const MARKER_MIN_SIZE = 16;
-export const MARKER_MAX_SIZE = 72;
-
-/** Validates a persisted marker size: finite numbers clamp into range, else undefined. */
-export function sanitizeMarkerSize(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  return Math.min(MARKER_MAX_SIZE, Math.max(MARKER_MIN_SIZE, Math.round(value)));
-}
 
 /**
  * The single source of marker appearance shared by Geo2D, Geo3D and the map
