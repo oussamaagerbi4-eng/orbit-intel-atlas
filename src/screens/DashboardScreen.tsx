@@ -29,6 +29,7 @@ import { Link } from '@tanstack/react-router';
 import { PAGE_PATHS, type PageId } from '@/lib/pages';
 import { FileTypeIcon } from '@/components/FileTypeIcon';
 import { EmptyState } from '@/components/EmptyState';
+import { AnimatedNumber, DashboardCharts } from '@/components/DashboardCharts';
 
 const ACT_ICON: Record<string, React.ElementType> = {
   import: Upload,
@@ -120,7 +121,7 @@ export function DashboardPage() {
     { key: 'geo3d', page: 'geo3d', icon: Globe2 },
   ];
 
-  const locale = lang === 'ar' ? 'ar' : 'fr';
+  const locale = lang === 'ar' ? 'ar-u-nu-latn' : 'fr';
   const dateLabel = new Intl.DateTimeFormat(locale, {
     weekday: 'long',
     day: 'numeric',
@@ -200,7 +201,7 @@ export function DashboardPage() {
               <Icon size={20} />
             </div>
             <div className="font-mono tabular-nums text-2xl lg:text-3xl font-extrabold leading-none" dir="ltr">
-              {value}
+              {typeof value === 'number' ? <AnimatedNumber value={value} /> : value}
             </div>
             <div className="text-[11px] font-medium tracking-wide text-surface-500 dark:text-surface-400 mt-1.5">
               {t(lang, label)}
@@ -208,6 +209,8 @@ export function DashboardPage() {
           </Link>
         ))}
       </section>
+
+      <DashboardCharts files={files} activity={data.activity} lang={lang} now={now.getTime()} />
 
       <div className="grid lg:grid-cols-3 gap-5 items-start">
         <div className="lg:col-span-2 space-y-5 min-w-0">

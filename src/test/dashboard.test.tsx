@@ -157,7 +157,14 @@ async function renderDashboard(files = baseFiles(), data = makeData()) {
   return utils;
 }
 
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", ResizeObserverStub);
   vi.clearAllMocks();
   storeMocks.saveAppData.mockResolvedValue(undefined);
   storeMocks.saveStoredFiles.mockResolvedValue(undefined);
@@ -165,6 +172,13 @@ beforeEach(() => {
 });
 
 describe("Dashboard", () => {
+  it("renders the file-type and weekly-activity charts section", async () => {
+    await renderDashboard();
+    expect(screen.getByTestId("dashboard-charts")).toBeTruthy();
+    expect(screen.getByText(t("ar", "dashFilesByType"))).toBeTruthy();
+    expect(screen.getByText(t("ar", "dashWeeklyActivity"))).toBeTruthy();
+  });
+
   it("shows tactical header (welcome, online) and unified KPI counts with links", async () => {
     await renderDashboard();
 
@@ -178,10 +192,9 @@ describe("Dashboard", () => {
     expect(card("totalReports")).toHaveAttribute("href", "/reports");
     expect(card("activeProjects")).toHaveAttribute("href", "/projects");
 
-    const presentationsCard = card("totalPresentations");
-    expect(presentationsCard.textContent).toContain("2");
-    const reportsCard = card("totalReports");
-    expect(reportsCard.textContent).toContain("2");
+    // KPI numbers count up from 0, so wait for the final value.
+    await waitFor(() => expect(card("totalPresentations").textContent).toContain("2"));
+    await waitFor(() => expect(card("totalReports").textContent).toContain("2"));
   });
 
   it("recent and favorite file rows link to their module page", async () => {
