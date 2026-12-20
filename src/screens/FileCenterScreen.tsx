@@ -25,6 +25,8 @@ import {
   Files,
   Star,
   Trash2,
+  Copy,
+  StickyNote,
 } from "lucide-react";
 import { useApp } from "@/context/AppContext";
 import { t, type TranslationKey } from "@/lib/i18n";
@@ -51,12 +53,17 @@ import {
 } from "@/lib/fileCenter";
 import {
   deleteStoredFile,
+  deleteStoredFilesBulk,
+  moveStoredFilesBulk,
   editedFileError,
+  extOf,
   importFile,
   listStoredFiles,
   downloadStoredFile,
   formatBytes,
   replaceStoredFileContent,
+  retrieveFileBlob,
+  updateStoredFile,
   type FileModule,
   type StoredFile,
 } from "@/lib/fileService";
@@ -172,6 +179,9 @@ export function FileCenterPage({
   } | null>(null);
   const [replaceBusy, setReplaceBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<StoredFile | null>(null);
+  const [notesTarget, setNotesTarget] = useState<StoredFile | null>(null);
+  const [notesValue, setNotesValue] = useState("");
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [openNotice, setOpenNotice] = useState<{
     file: StoredFile;
@@ -504,15 +514,102 @@ export function FileCenterPage({
       setRenameError(null);
       return;
     }
+    if (extOf(trimmed) !== extOf(renameTarget.name)) {
+      setRenameError(t(lang, "renameExtensionMismatch"));
+      return;
+    }
+    const wanted = trimmed.toLowerCase();
+    const duplicate = files.some(
+      (f) =>
+        f.id !== renameTarget.id &&
+        (f.centerFolderId ?? null) === (renameTarget.centerFolderId ?? null) &&
+        f.name.trim().toLowerCase() === wanted,
+    );
+    if (duplicate) {
+      setRenameError(t(lang, "fileNameDuplicate"));
+      return;
+    }
+    // Keep the original extension's exact casing in the saved name.
+    const originalExt =
+      renameTarget.name.split(".").length > 1 ? renameTarget.name.split(".").pop()! : "";
+    const finalName = originalExt
+      ? `${trimmed.slice(0, trimmed.length - originalExt.length - 1)}.${originalExt}`
+      : trimmed;
     const snapshot = snapshotFiles(files, [renameTarget.id]);
-    const next = applyFileRename(files, renameTarget.id, trimmed);
-    const saved = await setFiles(() => next);
-    if (!saved) return;
+    try {
+      await updateStoredFile(renameTarget.id, { name: finalName });
+    } catch {
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
+    const next = applyFileRename(files, renameTarget.id, finalName);
+    setFiles(() => next);
     setUndo({ kind: "files", snapshot, labelKey: "renamedUndo" });
     void logActivity("rename", renameTarget.name, t(lang, "fileRenamed"));
     showToast(t(lang, "fileRenamed"));
     setRenameTarget(null);
     setRenameError(null);
+  }
+
+  async function handleDuplicate(file: StoredFile) {
+    let blob: Blob | null = null;
+    try {
+      blob = await retrieveFileBlob(file.id);
+    } catch {
+      blob = null;
+    }
+    if (!blob) {
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
+    const copyName = /(\.[^.]+)$/.test(file.name)
+      ? file.name.replace(/(\.[^.]+)$/, " (copy)$1")
+      : `${file.name} (copy)`;
+    const copyFile = new File([blob], copyName, { type: file.type });
+    let res;
+    try {
+      res = await importFile(
+        copyFile,
+        file.moduleId,
+        file.folderId ?? null,
+        file.centerFolderId,
+        file.centerOnly,
+        { allowDuplicate: true },
+      );
+    } catch {
+      showToast(t(lang, "importFail"));
+      return;
+    }
+    if (!res.ok || res.duplicate) {
+      showToast(t(lang, "importFail"));
+      return;
+    }
+    const fresh = await listStoredFiles();
+    await setFiles(() => fresh);
+    void logActivity("import", t(lang, "importSuccess"), copyName);
+    showToast(t(lang, "importSuccess"));
+  }
+
+  function openNotes(file: StoredFile) {
+    setNotesTarget(file);
+    setNotesValue(file.notes ?? "");
+  }
+
+  async function handleSaveNotes() {
+    if (!notesTarget) return;
+    try {
+      await updateStoredFile(notesTarget.id, { notes: notesValue });
+    } catch {
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
+    setFiles((prev) =>
+      prev.map((f) =>
+        f.id === notesTarget.id ? { ...f, notes: notesValue, updatedAt: Date.now() } : f,
+      ),
+    );
+    showToast(t(lang, "notesSaved"));
+    setNotesTarget(null);
   }
 
   function openMove(ids: string[]) {
@@ -526,18 +623,27 @@ export function FileCenterPage({
 
   async function handleMoveTo(destination: string | null) {
     if (!moveRequest) return;
+    if (destination !== null && !centerFolders.some((f) => f.id === destination)) {
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
     const ids = moveRequest.ids.filter((id) => {
       const file = files.find((f) => f.id === id);
-      return !!file && (file.centerFolderId ?? null) !== destination;
+      return !!file && !protectionById.has(id) && (file.centerFolderId ?? null) !== destination;
     });
     if (ids.length === 0) {
       setMoveRequest(null);
       return;
     }
     const snapshot = snapshotFiles(files, ids);
-    const next = applyCenterFolderMove(files, ids, destination);
-    const saved = await setFiles(() => next);
-    if (!saved) return;
+    let next: StoredFile[];
+    try {
+      next = await moveStoredFilesBulk(ids, destination, { centerFolder: true });
+    } catch {
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
+    setFiles(() => next);
     setUndo({ kind: "files", snapshot, labelKey: "movedUndo" });
     const first = files.find((f) => f.id === ids[0]);
     const detail = ids.length > 1 ? `${ids.length} ${t(lang, "files")}` : (first?.name ?? "");
@@ -631,6 +737,28 @@ export function FileCenterPage({
       return applyFileFavorite(prev, file.id, !current.favorite);
     });
     if (!saved) return;
+  }
+
+  async function handleBulkDelete() {
+    const targetIds = selectedVisibleIds.filter((id) => !protectionById.has(id));
+    if (targetIds.length === 0) {
+      setBulkDeleteOpen(false);
+      return;
+    }
+    try {
+      await deleteStoredFilesBulk(targetIds);
+    } catch {
+      // Atomic operation failed: nothing was deleted, selection and the
+      // confirmation dialog stay as they were.
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
+    setBulkDeleteOpen(false);
+    const fresh = await listStoredFiles();
+    setFiles(() => fresh);
+    setSelected(new Set());
+    void logActivity("delete", `${targetIds.length} ${t(lang, "files")}`, t(lang, "fileDeleted"));
+    showToast(t(lang, "fileDeleted"));
   }
 
   async function handleDeleteFile() {
@@ -935,6 +1063,14 @@ export function FileCenterPage({
           </button>
           <button
             type="button"
+            onClick={() => setBulkDeleteOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
+          >
+            <Trash2 size={13} />
+            {t(lang, "delete")}
+          </button>
+          <button
+            type="button"
             onClick={() => setSelected(new Set())}
             className="px-3 py-1.5 rounded-lg glass text-xs font-medium"
           >
@@ -1067,6 +1203,12 @@ export function FileCenterPage({
                 onInfo={() => setInfoTarget(f)}
                 onToggleFavorite={() => void handleToggleFavorite(f)}
                 onDelete={() => setDeleteTarget(f)}
+                {...(isReports
+                  ? {
+                      onDuplicate: () => void handleDuplicate(f),
+                      onNotes: () => openNotes(f),
+                    }
+                  : {})}
               />
             );
           })}
@@ -1158,6 +1300,12 @@ export function FileCenterPage({
                     onInfo={() => setInfoTarget(f)}
                     onToggleFavorite={() => void handleToggleFavorite(f)}
                     onDelete={() => setDeleteTarget(f)}
+                    {...(isReports
+                      ? {
+                          onDuplicate: () => void handleDuplicate(f),
+                          onNotes: () => openNotes(f),
+                        }
+                      : {})}
                   />
                 </li>
               );
@@ -1350,6 +1498,43 @@ export function FileCenterPage({
         </div>
       </Modal>
 
+      {/* Notes modal (Reports) */}
+      <Modal
+        open={!!notesTarget}
+        onClose={() => setNotesTarget(null)}
+        title={`${t(lang, "notes")} — ${notesTarget?.name ?? ""}`}
+        width="max-w-sm"
+      >
+        <textarea
+          autoFocus
+          value={notesValue}
+          onChange={(e) => setNotesValue(e.target.value)}
+          rows={5}
+          placeholder={t(lang, "addNotes")}
+          aria-label={t(lang, "notes")}
+          className="w-full glass rounded-xl px-3 py-2.5 text-sm outline-hidden focus:ring-2 focus:ring-accent-500/40 resize-none"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void handleSaveNotes();
+          }}
+        />
+        <div className="flex justify-end gap-2 mt-4">
+          <button
+            type="button"
+            onClick={() => setNotesTarget(null)}
+            className="px-4 py-2 text-sm rounded-lg border border-surface-300 dark:border-surface-300"
+          >
+            {t(lang, "cancel")}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSaveNotes()}
+            className="px-4 py-2 text-sm rounded-lg bg-accent-600 hover:bg-accent-700 text-white"
+          >
+            {t(lang, "save")}
+          </button>
+        </div>
+      </Modal>
+
       {/* Info modal */}
       <Modal
         open={!!infoFile}
@@ -1462,6 +1647,14 @@ export function FileCenterPage({
         />
       )}
 
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        title={t(lang, "confirmDelete")}
+        message={`${t(lang, "confirmDeleteMsg")} (${selectedVisibleIds.length})`}
+        onConfirm={() => void handleBulkDelete()}
+        onCancel={() => setBulkDeleteOpen(false)}
+      />
+
       <PreviewModal file={previewTarget} onClose={() => setPreviewTarget(null)} />
     </div>
   );
@@ -1493,6 +1686,8 @@ function FileCard({
   onInfo,
   onToggleFavorite,
   onDelete,
+  onDuplicate,
+  onNotes,
 }: {
   file: StoredFile;
   lang: "ar" | "fr";
@@ -1510,6 +1705,8 @@ function FileCard({
   onInfo: () => void;
   onToggleFavorite?: (() => void) | undefined;
   onDelete?: (() => void) | undefined;
+  onDuplicate?: (() => void) | undefined;
+  onNotes?: (() => void) | undefined;
 }) {
   return (
     <div className="glass rounded-2xl p-4 pt-10 flex flex-col items-center text-center gap-2 hover:-translate-y-0.5 hover:shadow-lg transition-all duration-200 group relative">
@@ -1564,6 +1761,8 @@ function FileCard({
           onInfo={onInfo}
           onToggleFavorite={onToggleFavorite}
           onDelete={onDelete}
+          {...(onDuplicate ? { onDuplicate } : {})}
+          {...(onNotes ? { onNotes } : {})}
         />
       </div>
       <button type="button" onClick={onPreview} className="flex flex-col items-center gap-2 w-full">
@@ -1604,6 +1803,8 @@ function FileActions({
   onInfo,
   onToggleFavorite,
   onDelete,
+  onDuplicate,
+  onNotes,
 }: {
   lang: "ar" | "fr";
   protectedFile: boolean;
@@ -1619,6 +1820,8 @@ function FileActions({
   onInfo: () => void;
   onToggleFavorite?: (() => void) | undefined;
   onDelete?: (() => void) | undefined;
+  onDuplicate?: (() => void) | undefined;
+  onNotes?: (() => void) | undefined;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -1663,6 +1866,26 @@ function FileActions({
             setOpen(false);
           }}
         />
+        {reportsMode && onDuplicate && (
+          <ActionItem
+            icon={Copy}
+            label={t(lang, "duplicate")}
+            onClick={() => {
+              onDuplicate();
+              setOpen(false);
+            }}
+          />
+        )}
+        {reportsMode && onNotes && (
+          <ActionItem
+            icon={StickyNote}
+            label={t(lang, "notes")}
+            onClick={() => {
+              onNotes();
+              setOpen(false);
+            }}
+          />
+        )}
         {reportsMode && onToggleFavorite && (
           <ActionItem
             icon={Star}

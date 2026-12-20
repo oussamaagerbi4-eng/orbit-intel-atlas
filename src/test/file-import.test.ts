@@ -247,6 +247,31 @@ describe("importFile protection (R6 Phase 1)", () => {
     );
   });
 
+  it("allowDuplicate preserves centerFolderId/centerOnly on the independent copy", async () => {
+    const first = await importFile(
+      makeFile("deck.pptx", "center-bytes"),
+      "workspace",
+      null,
+      "cf1",
+      true,
+    );
+    expect(first.ok).toBe(true);
+    const copy = await importFile(
+      makeFile("deck (copy).pptx", "center-bytes"),
+      "workspace",
+      null,
+      "cf1",
+      true,
+      { allowDuplicate: true },
+    );
+    expect(copy.ok && !copy.duplicate).toBe(true);
+    expect(copy.file!.id).not.toBe(first.file!.id);
+    expect(copy.file!.centerFolderId).toBe("cf1");
+    expect(copy.file!.centerOnly).toBe(true);
+    expect(await (await retrieveFileBlob(copy.file!.id))!.text()).toBe("center-bytes");
+    expect(await (await retrieveFileBlob(first.file!.id))!.text()).toBe("center-bytes");
+  });
+
   it("bulk delete is atomic: success removes records+blobs, failure removes nothing", async () => {
     const a = await importFile(makeFile("a.pptx", "aaa"), "presentation", null);
     const b = await importFile(makeFile("b.pptx", "bbb"), "presentation", null);
