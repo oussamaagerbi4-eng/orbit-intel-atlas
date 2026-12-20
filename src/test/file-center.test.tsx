@@ -23,6 +23,8 @@ const storeMocks = vi.hoisted(() => ({
   importFile: vi.fn(),
   replaceStoredFileContent: vi.fn(),
   updateStoredFile: vi.fn(),
+  moveStoredFilesBulk: vi.fn(),
+  deleteStoredFilesBulk: vi.fn(),
   openFileExternally: vi.fn(),
 }));
 
@@ -40,6 +42,8 @@ vi.mock("@/lib/fileService", async (importOriginal) => {
     importFile: storeMocks.importFile,
     replaceStoredFileContent: storeMocks.replaceStoredFileContent,
     updateStoredFile: storeMocks.updateStoredFile,
+    moveStoredFilesBulk: storeMocks.moveStoredFilesBulk,
+    deleteStoredFilesBulk: storeMocks.deleteStoredFilesBulk,
   };
 });
 
@@ -218,7 +222,19 @@ beforeEach(() => {
   storeMocks.importFile.mockResolvedValue({ ok: false, error: "unset" });
   storeMocks.replaceStoredFileContent.mockResolvedValue({ ok: false, error: "failed" });
   storeMocks.updateStoredFile.mockResolvedValue(undefined);
-  storeMocks.updateStoredFile.mockResolvedValue(undefined);
+  storeMocks.deleteStoredFilesBulk.mockResolvedValue(undefined);
+  storeMocks.moveStoredFilesBulk.mockImplementation(
+    async (ids: string[], destination: string | null, opts?: { centerFolder?: boolean }) => {
+      const current = (await storeMocks.listStoredFiles()) as StoredFile[];
+      return current.map((f) =>
+        ids.includes(f.id)
+          ? opts?.centerFolder
+            ? { ...f, centerFolderId: destination }
+            : { ...f, folderId: destination }
+          : f,
+      );
+    },
+  );
   storeMocks.openFileExternally.mockResolvedValue({ status: "downloaded" });
 });
 
@@ -422,16 +438,17 @@ describe("File Center folder, import and safe organization", () => {
     fireEvent.click(screen.getByRole("button", { name: new RegExp(t("ar", "moveSelected")) }));
     const dialog = await screen.findByRole("dialog", { name: t("ar", "moveToFolder") });
 
-    storeMocks.saveStoredFiles.mockRejectedValueOnce(new Error("quota exceeded"));
+    storeMocks.moveStoredFilesBulk.mockRejectedValueOnce(new Error("quota exceeded"));
     fireEvent.click(within(dialog).getByRole("button", { name: /مجلد المركز/ }));
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    expect(storeMocks.saveStoredFiles).toHaveBeenCalledTimes(1);
+    expect(storeMocks.moveStoredFilesBulk).toHaveBeenCalledTimes(1);
     expect(storeMocks.saveAppData).not.toHaveBeenCalled();
     expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("dialog", { name: t("ar", "moveToFolder") })).toBeTruthy();
   });
 });
 

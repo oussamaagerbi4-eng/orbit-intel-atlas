@@ -53,6 +53,8 @@ import {
 } from "@/lib/fileCenter";
 import {
   deleteStoredFile,
+  deleteStoredFilesBulk,
+  moveStoredFilesBulk,
   editedFileError,
   extOf,
   importFile,
@@ -179,6 +181,7 @@ export function FileCenterPage({
   const [deleteTarget, setDeleteTarget] = useState<StoredFile | null>(null);
   const [notesTarget, setNotesTarget] = useState<StoredFile | null>(null);
   const [notesValue, setNotesValue] = useState("");
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [openNotice, setOpenNotice] = useState<{
     file: StoredFile;
@@ -620,18 +623,27 @@ export function FileCenterPage({
 
   async function handleMoveTo(destination: string | null) {
     if (!moveRequest) return;
+    if (destination !== null && !centerFolders.some((f) => f.id === destination)) {
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
     const ids = moveRequest.ids.filter((id) => {
       const file = files.find((f) => f.id === id);
-      return !!file && (file.centerFolderId ?? null) !== destination;
+      return !!file && !protectionById.has(id) && (file.centerFolderId ?? null) !== destination;
     });
     if (ids.length === 0) {
       setMoveRequest(null);
       return;
     }
     const snapshot = snapshotFiles(files, ids);
-    const next = applyCenterFolderMove(files, ids, destination);
-    const saved = await setFiles(() => next);
-    if (!saved) return;
+    let next: StoredFile[];
+    try {
+      next = await moveStoredFilesBulk(ids, destination, { centerFolder: true });
+    } catch {
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
+    setFiles(() => next);
     setUndo({ kind: "files", snapshot, labelKey: "movedUndo" });
     const first = files.find((f) => f.id === ids[0]);
     const detail = ids.length > 1 ? `${ids.length} ${t(lang, "files")}` : (first?.name ?? "");
@@ -725,6 +737,28 @@ export function FileCenterPage({
       return applyFileFavorite(prev, file.id, !current.favorite);
     });
     if (!saved) return;
+  }
+
+  async function handleBulkDelete() {
+    const targetIds = selectedVisibleIds.filter((id) => !protectionById.has(id));
+    if (targetIds.length === 0) {
+      setBulkDeleteOpen(false);
+      return;
+    }
+    try {
+      await deleteStoredFilesBulk(targetIds);
+    } catch {
+      // Atomic operation failed: nothing was deleted, selection and the
+      // confirmation dialog stay as they were.
+      showToast(t(lang, "saveFailed"));
+      return;
+    }
+    setBulkDeleteOpen(false);
+    const fresh = await listStoredFiles();
+    setFiles(() => fresh);
+    setSelected(new Set());
+    void logActivity("delete", `${targetIds.length} ${t(lang, "files")}`, t(lang, "fileDeleted"));
+    showToast(t(lang, "fileDeleted"));
   }
 
   async function handleDeleteFile() {
@@ -1026,6 +1060,14 @@ export function FileCenterPage({
           >
             <FolderInput size={13} />
             {t(lang, "moveSelected")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setBulkDeleteOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-medium"
+          >
+            <Trash2 size={13} />
+            {t(lang, "delete")}
           </button>
           <button
             type="button"
@@ -1604,6 +1646,14 @@ export function FileCenterPage({
           }}
         />
       )}
+
+      <ConfirmDialog
+        open={bulkDeleteOpen}
+        title={t(lang, "confirmDelete")}
+        message={`${t(lang, "confirmDeleteMsg")} (${selectedVisibleIds.length})`}
+        onConfirm={() => void handleBulkDelete()}
+        onCancel={() => setBulkDeleteOpen(false)}
+      />
 
       <PreviewModal file={previewTarget} onClose={() => setPreviewTarget(null)} />
     </div>
