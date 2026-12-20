@@ -37,7 +37,6 @@ export function StartupIntro({ lang, onDone }: Props) {
       window.clearTimeout(id);
       window.removeEventListener('keydown', onKey);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (
