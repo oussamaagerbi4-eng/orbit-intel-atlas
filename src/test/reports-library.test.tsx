@@ -22,6 +22,8 @@ const storeMocks = vi.hoisted(() => ({
   importFile: vi.fn(),
   deleteStoredFile: vi.fn(),
   downloadStoredFile: vi.fn(),
+  retrieveFileBlob: vi.fn(),
+  updateStoredFile: vi.fn(),
   openFileExternally: vi.fn(),
 }));
 
@@ -39,6 +41,8 @@ vi.mock("@/lib/fileService", async (importOriginal) => {
     importFile: storeMocks.importFile,
     deleteStoredFile: storeMocks.deleteStoredFile,
     downloadStoredFile: storeMocks.downloadStoredFile,
+    retrieveFileBlob: storeMocks.retrieveFileBlob,
+    updateStoredFile: storeMocks.updateStoredFile,
   };
 });
 
@@ -163,6 +167,8 @@ beforeEach(() => {
   storeMocks.saveStoredFiles.mockResolvedValue(undefined);
   storeMocks.importFile.mockResolvedValue({ ok: false, error: "unset" });
   storeMocks.deleteStoredFile.mockResolvedValue(undefined);
+  storeMocks.retrieveFileBlob.mockResolvedValue(new Blob(["file-bytes"]));
+  storeMocks.updateStoredFile.mockResolvedValue(undefined);
   storeMocks.downloadStoredFile.mockResolvedValue(undefined);
   storeMocks.openFileExternally.mockResolvedValue({ status: "opened" });
 });
@@ -264,5 +270,122 @@ describe("Reports unified library", () => {
     ).toHaveAttribute("data-disabled");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(storeMocks.deleteStoredFile).not.toHaveBeenCalled();
+  });
+
+  it("duplicate creates an independent copy through allowDuplicate import (original untouched)", async () => {
+    const copyRecord = {
+      ...baseFiles()[0]!,
+      id: "f_doc_copy",
+      name: "تقرير (copy).docx",
+    };
+    storeMocks.importFile.mockResolvedValueOnce({ ok: true, file: copyRecord });
+    await renderReports();
+    storeMocks.listStoredFiles.mockResolvedValueOnce([...baseFiles(), copyRecord]);
+
+    const menu = await openFileMenu("تقرير.docx");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: new RegExp(t("ar", "duplicate")) }));
+
+    await waitFor(() => expect(storeMocks.importFile).toHaveBeenCalledTimes(1));
+    const [copiedFile, moduleId, folderId, centerFolderId, centerOnly, options] =
+      storeMocks.importFile.mock.calls[0]!;
+    expect((copiedFile as File).name).toBe("تقرير (copy).docx");
+    expect(moduleId).toBe("workspace");
+    expect(folderId).toBeNull();
+    expect(centerFolderId).toBeUndefined();
+    expect(centerOnly).toBeUndefined();
+    expect(options).toEqual({ allowDuplicate: true });
+    await screen.findByText("تقرير (copy).docx");
+    expect(screen.getByText("تقرير.docx")).toBeTruthy();
+    expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "importSuccess"));
+  });
+
+  it("rename rejects extension changes and duplicate sibling names, preserves extension case, and surfaces storage failure", async () => {
+    const files = [...baseFiles(), { ...baseFiles()[0]!, id: "f_doc2", name: "نسخة.docx" }];
+    await renderReports(files);
+
+    const menu = await openFileMenu("تقرير.docx");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: new RegExp(t("ar", "rename")) }));
+    const dialog = await screen.findByRole("dialog", { name: t("ar", "rename") });
+    const input = within(dialog).getByDisplayValue("تقرير.docx");
+
+    fireEvent.change(input, { target: { value: "تقرير.pdf" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: t("ar", "save") }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      t("ar", "renameExtensionMismatch"),
+    );
+
+    fireEvent.change(input, { target: { value: "نسخة.docx" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: t("ar", "save") }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      t("ar", "fileNameDuplicate"),
+    );
+
+    // Same extension in different case: saved with the original extension's case.
+    fireEvent.change(input, { target: { value: "تقرير جديد.DOCX" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: t("ar", "save") }));
+    await waitFor(() =>
+      expect(lastSavedFiles().find((f) => f.id === "f_doc")?.name).toBe("تقرير جديد.docx"),
+    );
+  });
+
+  it("rename storage failure shows saveFailed and keeps the modal open", async () => {
+    await renderReports();
+    const menu = await openFileMenu("تقرير.docx");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: new RegExp(t("ar", "rename")) }));
+    const dialog = await screen.findByRole("dialog", { name: t("ar", "rename") });
+    const input = within(dialog).getByDisplayValue("تقرير.docx");
+
+    storeMocks.updateStoredFile.mockRejectedValueOnce(new Error("quota exceeded"));
+    fireEvent.change(input, { target: { value: "اسم جديد.docx" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: t("ar", "save") }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "saveFailed")),
+    );
+    expect(screen.getByRole("dialog", { name: t("ar", "rename") })).toBeTruthy();
+    expect(screen.getAllByText("تقرير.docx").length).toBeGreaterThan(0);
+  });
+
+  it("notes save persists through updateStoredFile; failure keeps modal and previous note", async () => {
+    await renderReports();
+    const menu = await openFileMenu("تقرير.docx");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: new RegExp(t("ar", "notes")) }));
+    const textarea = await screen.findByPlaceholderText(t("ar", "addNotes"));
+    fireEvent.change(textarea, { target: { value: "ملاحظة مهمة" } });
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "save") }));
+
+    await waitFor(() =>
+      expect(storeMocks.updateStoredFile).toHaveBeenCalledWith("f_doc", { notes: "ملاحظة مهمة" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "notesSaved")),
+    );
+
+    const menuAgain = await openFileMenu("تقرير.docx");
+    fireEvent.click(
+      within(menuAgain).getByRole("menuitem", { name: new RegExp(t("ar", "notes")) }),
+    );
+    expect(await screen.findByDisplayValue("ملاحظة مهمة")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "cancel") }));
+
+    const menuThird = await openFileMenu("تقرير.docx");
+    fireEvent.click(
+      within(menuThird).getByRole("menuitem", { name: new RegExp(t("ar", "notes")) }),
+    );
+    const again = await screen.findByDisplayValue("ملاحظة مهمة");
+    storeMocks.updateStoredFile.mockRejectedValueOnce(new Error("quota exceeded"));
+    fireEvent.change(again, { target: { value: "نص لن يُحفظ" } });
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "save") }));
+    await waitFor(() =>
+      expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "saveFailed")),
+    );
+    expect(screen.getByDisplayValue("نص لن يُحفظ")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("ar", "cancel") }));
+
+    const menuFourth = await openFileMenu("تقرير.docx");
+    fireEvent.click(
+      within(menuFourth).getByRole("menuitem", { name: new RegExp(t("ar", "notes")) }),
+    );
+    expect(await screen.findByDisplayValue("ملاحظة مهمة")).toBeTruthy();
   });
 });

@@ -22,6 +22,7 @@ const storeMocks = vi.hoisted(() => ({
   saveStoredFiles: vi.fn(),
   importFile: vi.fn(),
   replaceStoredFileContent: vi.fn(),
+  updateStoredFile: vi.fn(),
   openFileExternally: vi.fn(),
 }));
 
@@ -38,6 +39,7 @@ vi.mock("@/lib/fileService", async (importOriginal) => {
     saveStoredFiles: storeMocks.saveStoredFiles,
     importFile: storeMocks.importFile,
     replaceStoredFileContent: storeMocks.replaceStoredFileContent,
+    updateStoredFile: storeMocks.updateStoredFile,
   };
 });
 
@@ -215,6 +217,8 @@ beforeEach(() => {
   storeMocks.saveStoredFiles.mockResolvedValue(undefined);
   storeMocks.importFile.mockResolvedValue({ ok: false, error: "unset" });
   storeMocks.replaceStoredFileContent.mockResolvedValue({ ok: false, error: "failed" });
+  storeMocks.updateStoredFile.mockResolvedValue(undefined);
+  storeMocks.updateStoredFile.mockResolvedValue(undefined);
   storeMocks.openFileExternally.mockResolvedValue({ status: "downloaded" });
 });
 
@@ -326,7 +330,11 @@ describe("File Center folder, import and safe organization", () => {
 
     fireEvent.change(input, { target: { value: "مستند-جديد.docx" } });
     fireEvent.click(within(dialog).getByRole("button", { name: t("ar", "save") }));
-    await waitFor(() => expect(storeMocks.saveStoredFiles).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(storeMocks.updateStoredFile).toHaveBeenCalledWith("f_doc", {
+        name: "مستند-جديد.docx",
+      }),
+    );
     expect(await screen.findByText("مستند-جديد.docx")).toBeTruthy();
 
     const saved = lastSavedFiles().find((f) => f.id === "f_doc")!;
