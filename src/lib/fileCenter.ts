@@ -309,6 +309,17 @@ export function isPresentationFile(file: StoredFile): boolean {
   return ext === "ppt" || ext === "pptx";
 }
 
+/**
+ * Unified Reports discovery rule for dashboard counts: user-visible
+ * (non-marker-owned) Word/PDF files — the same population the unified
+ * Reports library lists (centerOnly imports included).
+ */
+export function isReportFile(file: StoredFile): boolean {
+  if (!isFileCenterFile(file)) return false;
+  const category = categoryOfFile(file.name, file.type);
+  return category === "word" || category === "pdf";
+}
+
 export type CenterFolderNameError = "empty" | "invalid" | "duplicate";
 
 /**
