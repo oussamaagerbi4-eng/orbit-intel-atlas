@@ -506,7 +506,6 @@ function ProjectEditor({
     if (open) {
       setForm(project ? { ...project } : blank());
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, project]);
 
   return (

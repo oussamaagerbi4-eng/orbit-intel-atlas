@@ -276,6 +276,9 @@ function allDescendantsByLocalName(root: Element | Document, localName: string):
 
 function cleanText(raw: string, max = 2000): string {
   return raw
+    // Stripping control characters from imported KML text is intentional
+    // protection against smuggled control payloads in names/descriptions.
+    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
