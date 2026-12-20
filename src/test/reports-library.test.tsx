@@ -21,6 +21,8 @@ const storeMocks = vi.hoisted(() => ({
   saveStoredFiles: vi.fn(),
   importFile: vi.fn(),
   deleteStoredFile: vi.fn(),
+  deleteStoredFilesBulk: vi.fn(),
+  moveStoredFilesBulk: vi.fn(),
   downloadStoredFile: vi.fn(),
   openFileExternally: vi.fn(),
 }));
@@ -38,6 +40,8 @@ vi.mock("@/lib/fileService", async (importOriginal) => {
     saveStoredFiles: storeMocks.saveStoredFiles,
     importFile: storeMocks.importFile,
     deleteStoredFile: storeMocks.deleteStoredFile,
+    deleteStoredFilesBulk: storeMocks.deleteStoredFilesBulk,
+    moveStoredFilesBulk: storeMocks.moveStoredFilesBulk,
     downloadStoredFile: storeMocks.downloadStoredFile,
   };
 });
@@ -163,6 +167,19 @@ beforeEach(() => {
   storeMocks.saveStoredFiles.mockResolvedValue(undefined);
   storeMocks.importFile.mockResolvedValue({ ok: false, error: "unset" });
   storeMocks.deleteStoredFile.mockResolvedValue(undefined);
+  storeMocks.deleteStoredFilesBulk.mockResolvedValue(undefined);
+  storeMocks.moveStoredFilesBulk.mockImplementation(
+    async (ids: string[], destination: string | null, opts?: { centerFolder?: boolean }) => {
+      const current = (await storeMocks.listStoredFiles()) as StoredFile[];
+      return current.map((f) =>
+        ids.includes(f.id)
+          ? opts?.centerFolder
+            ? { ...f, centerFolderId: destination }
+            : { ...f, folderId: destination }
+          : f,
+      );
+    },
+  );
   storeMocks.downloadStoredFile.mockResolvedValue(undefined);
   storeMocks.openFileExternally.mockResolvedValue({ status: "opened" });
 });
@@ -264,5 +281,97 @@ describe("Reports unified library", () => {
     ).toHaveAttribute("data-disabled");
     fireEvent.keyDown(document, { key: "Escape" });
     expect(storeMocks.deleteStoredFile).not.toHaveBeenCalled();
+  });
+
+  const centerFolder = {
+    id: "cf_reports",
+    name: "مجلد التقارير",
+    parentId: null,
+    scope: "center" as const,
+    createdAt: 1,
+  };
+
+  it("bulk move is atomic via moveStoredFilesBulk and keeps undo working", async () => {
+    await renderReports(baseFiles(), makeData({ folders: [centerFolder] }));
+    fireEvent.click(screen.getByLabelText(`${t("ar", "selectFile")}: تقرير.docx`));
+    fireEvent.click(screen.getByLabelText(`${t("ar", "selectFile")}: خريطة.pdf`));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("ar", "moveSelected")) }));
+    const dialog = await screen.findByRole("dialog", { name: t("ar", "moveSelected") });
+    fireEvent.click(within(dialog).getByRole("button", { name: /مجلد التقارير/ }));
+
+    await waitFor(() =>
+      expect(storeMocks.moveStoredFilesBulk).toHaveBeenCalledWith(
+        ["f_pdf", "f_doc"],
+        "cf_reports",
+        {
+          centerFolder: true,
+        },
+      ),
+    );
+    await waitFor(() => expect(screen.queryByText("تقرير.docx")).toBeNull());
+    expect(lastSavedFiles().find((f) => f.id === "f_doc")?.centerFolderId).toBe("cf_reports");
+
+    const status = await screen.findByRole("status");
+    expect(status).toHaveTextContent(t("ar", "movedUndo"));
+    fireEvent.click(within(status).getByRole("button", { name: new RegExp(t("ar", "undo")) }));
+    await waitFor(() =>
+      expect(lastSavedFiles().find((f) => f.id === "f_doc")?.centerFolderId).toBeUndefined(),
+    );
+  });
+
+  it("bulk move failure keeps files, selection, dialog, and shows saveFailed", async () => {
+    await renderReports(baseFiles(), makeData({ folders: [centerFolder] }));
+    fireEvent.click(screen.getByLabelText(`${t("ar", "selectFile")}: تقرير.docx`));
+    fireEvent.click(screen.getByLabelText(`${t("ar", "selectFile")}: خريطة.pdf`));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("ar", "moveSelected")) }));
+    const dialog = await screen.findByRole("dialog", { name: t("ar", "moveSelected") });
+
+    storeMocks.moveStoredFilesBulk.mockRejectedValueOnce(new Error("quota exceeded"));
+    fireEvent.click(within(dialog).getByRole("button", { name: /مجلد التقارير/ }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "saveFailed")),
+    );
+    expect(screen.getByRole("dialog", { name: t("ar", "moveSelected") })).toBeTruthy();
+    expect(screen.getAllByText("تقرير.docx").length).toBeGreaterThan(0);
+  });
+
+  it("bulk delete asks confirmation with count and deletes atomically in one call", async () => {
+    await renderReports();
+    fireEvent.click(screen.getByLabelText(`${t("ar", "selectFile")}: تقرير.docx`));
+    fireEvent.click(screen.getByLabelText(`${t("ar", "selectFile")}: خريطة.pdf`));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${t("ar", "delete")}`) }));
+    const dialog = await screen.findByRole("dialog", { name: t("ar", "confirmDelete") });
+    expect(dialog).toHaveTextContent("(2)");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: t("ar", "confirm") }));
+    await waitFor(() =>
+      expect(storeMocks.deleteStoredFilesBulk).toHaveBeenCalledWith(["f_pdf", "f_doc"]),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: t("ar", "confirmDelete") })).toBeNull(),
+    );
+  });
+
+  it("bulk delete failure keeps selection/dialog/files and shows saveFailed; protected files are not selectable", async () => {
+    await renderReports();
+    const protectedBox = screen.getByLabelText(`${t("ar", "selectFile")}: مرفق-مشروع.xlsx`);
+    expect(protectedBox).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(`${t("ar", "selectFile")}: تقرير.docx`));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${t("ar", "delete")}`) }));
+    const dialog = await screen.findByRole("dialog", { name: t("ar", "confirmDelete") });
+    expect(dialog).toHaveTextContent("(1)");
+
+    storeMocks.deleteStoredFilesBulk.mockRejectedValueOnce(new Error("quota exceeded"));
+    fireEvent.click(within(dialog).getByRole("button", { name: t("ar", "confirm") }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("toast")).toHaveTextContent(t("ar", "saveFailed")),
+    );
+    expect(screen.getByRole("dialog", { name: t("ar", "confirmDelete") })).toBeTruthy();
+    expect(screen.getAllByText("تقرير.docx").length).toBeGreaterThan(0);
+    expect(storeMocks.deleteStoredFilesBulk).not.toHaveBeenCalledWith(
+      expect.arrayContaining(["f_xlsx"]),
+    );
   });
 });

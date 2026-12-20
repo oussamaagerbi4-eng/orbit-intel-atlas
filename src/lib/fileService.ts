@@ -265,6 +265,7 @@ export async function deleteStoredFilesBulk(ids: string[]): Promise<void> {
 export async function moveStoredFilesBulk(
   ids: string[],
   destinationFolderId: string | null,
+  opts?: { centerFolder?: boolean },
 ): Promise<StoredFile[]> {
   const unique = [...new Set(ids)];
   if (unique.length === 0) return listStoredFiles();
@@ -276,7 +277,12 @@ export async function moveStoredFilesBulk(
   }
   const move = new Set(unique);
   const now = Date.now();
-  const next = files.map((f) => (move.has(f.id) ? { ...f, folderId: destinationFolderId, updatedAt: now } : f));
+  const next = files.map((f) => {
+    if (!move.has(f.id)) return f;
+    return opts?.centerFolder
+      ? { ...f, centerFolderId: destinationFolderId, updatedAt: now }
+      : { ...f, folderId: destinationFolderId, updatedAt: now };
+  });
   await saveStoredFiles(next);
   return next;
 }
